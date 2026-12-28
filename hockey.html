@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=3"></script>
+<script src="./learner.js?v=4"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -623,6 +623,7 @@ function learnerPass(){
   const pk = ENG.picks(ENG.walk(inst, NLRN_FEATS, 1500));
   const U = ENG.units(pk, function(c){ return c.r.name + ' ' + nlrnPick(c) + ' (DK ' + ENG.fmtPx(c.price) + ')'; });
   for (const x of U) (state.seasonUnits[x.date] = state.seasonUnits[x.date] || []).push(x.u);
+  state.lrnAutoTh = ENG.lrnTh(state.seasonUnits);
   const models = ENG.trainAll(inst, NLRN_FEATS, 400);
   state.learner = { t: new Date().toISOString(), models: models, factors: ENG.factorReport(pk, models, NLRN_FEATS, NLRN_WORDS, { dk: 'logit', mdl: 'logit' }),
     inst: inst.length, from: inst[0].date, to: inst[inst.length - 1].date };
@@ -661,6 +662,8 @@ function lrnSectionHtml(ds){
 
 /* ═══ SECTION: GRADE (stored picks vs real results — read-time thresholds) ═══ */
 function lockTh(key){
+  // player props: the bar the graded record says reaches the 80% target
+  if (key === 'lrnSafe'){ const a = state.lrnAutoTh !== undefined ? state.lrnAutoTh : state.lrnThSaved; if (a != null) return a; }
   const lt = state.settings.lockThresholds || {};
   const v = +lt[key];
   return isFinite(v) && lt[key] !== '' && lt[key] != null ? Math.max(0, Math.min(99, v)) : LOCK_DEFAULTS[key];
@@ -814,7 +817,7 @@ function saveGateSummary(){
   const entries = Object.keys(agg).filter(k => k !== 'allLocks' && agg[k].n >= 20)
     .map(k => ({ label: agg[k].label, pct: Math.round(100 * agg[k].hit / Math.max(1, agg[k].n)), n: agg[k].n }))
     .sort((a, b) => b.pct - a.pct).slice(0, 3);
-  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries };
+  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null };
   if (fbReady()) fbWrite(FB_NS, 'allTime', summary).catch(() => {});
   return summary;
 }
@@ -947,7 +950,7 @@ function renderGames(msg){
    lists so the success rate for each bet type is always in view. */
 let CAT_RECORDS = null;
 async function loadCatRecords(){
-  try { const d = await fbRead(FB_NS, 'allTime'); CAT_RECORDS = (d && d.cats) || null; } catch (e) {}
+  try { const d = await fbRead(FB_NS, 'allTime'); CAT_RECORDS = (d && d.cats) || null; state.lrnThSaved = d && d.lrnTh != null ? d.lrnTh : undefined; } catch (e) {}
   try { renderBets(); } catch (e) {}
 }
 function catRate(k){
@@ -1661,7 +1664,7 @@ async function runCronGrade(){
         catsOut[k].per100 = Math.round(1000 * pr[k].s / pr[k].n) / 10; catsOut[k].px = ENG.avgLine(pr[k].d, pr[k].n); catsOut[k].pn = pr[k].n;
       }
       entries.forEach(function(e){ for (const k in catsOut) if (catsOut[k].label === e.label && catsOut[k].px != null) e.px = catsOut[k].px; }); })();
-    const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut };
+    const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null };
     await fbWrite(FB_NS, 'allTime', summary); // awaited — the verify below must see THIS write
     // verify-don't-trust: read the summary back before claiming success
     const check = await fbRead(FB_NS, 'allTime');

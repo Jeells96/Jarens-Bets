@@ -135,6 +135,30 @@ const ENG = (function(){
    plus "What wins?". o = { L (learner doc), title, words, lists:{safe,value},
    rec(cat) -> {pct,hit,n,per100}|null, th:{safe,value}, open:{}, live,
    loading, pickText(c), accent, esc } */
+/* The success bar every Super Lock must clear, and the props bar that meets it:
+   the loosest chance cutoff whose graded walk-forward record still hits at
+   least TARGET% (over MIN_N+ picks). Same rule as the Board's solver, so the
+   apps, the grading run and Super Locks all land on the same number. */
+ENG.TARGET = 80; ENG.MIN_N = 30;
+ENG.autoTh = function(pool, target, minN){
+  target = target || ENG.TARGET; minN = minN || ENG.MIN_N;
+  const arr = pool.slice().sort((a, b) => b.m - a.m);
+  let hits = 0, best = null;
+  for (let i = 0; i < arr.length; i++){
+    if (arr[i].h) hits++;
+    const n = i + 1;
+    if (n < minN) continue;
+    if (i + 1 < arr.length && arr[i + 1].m === arr[i].m) continue;
+    if (100 * hits / n >= target) best = arr[i].m;
+  }
+  return best;
+};
+/* From graded units by date: the props bar, or null when no cutoff reaches the target. */
+ENG.lrnTh = function(unitsByDate){
+  const pool = [];
+  for (const d in unitsByDate) for (const u of unitsByDate[d] || []) if (u && u.cat === 'lrnSafe' && u.metric != null && u.hit != null) pool.push({ m: u.metric, h: !!u.hit });
+  return ENG.autoTh(pool);
+};
 ENG.isOwner = function(){
   try { const m = JSON.parse(localStorage.getItem('board_member_v3') || 'null'); const n = String((m && m.name) || '').trim().toLowerCase(); return n === 'admin' || n === 'jaren eells'; } catch (e){ return false; }
 };
@@ -156,16 +180,23 @@ ENG.sectionHtml = function(o){
       '<div style="font-weight:800;font-size:.8rem">' + name + '</div><div style="font-size:.74rem;margin-top:2px">' + recTxt(cat) + '</div></div>';
   };
   h += '<div style="display:flex;gap:8px;margin:9px 0 6px">' + tabBtn('safe', 'lrnSafe', 'Most likely') + tabBtn('value', 'lrnValue', 'Bigger payout') + '</div>';
-  const grade = tab === 'safe' ? (c => Math.round(100 * c.ch)) : (c => Math.round(100 * c.edge));
-  const rows = (o.lists[tab] || []).filter(c => grade(c) >= o.th[tab]).sort((a, b) => tab === 'safe' ? b.ch - a.ch : b.edge - a.edge).slice(0, 20);
+  /* Most likely: the top of tonight's list; a LOCK is a bet over the bar
+     that keeps this list at the success target (its record says so).
+     Bigger payout: only what beats DraftKings' price; never a lock. */
+  const rs = o.rec('lrnSafe'), safeOk = !!(rs && rs.pct >= ENG.TARGET && rs.n >= ENG.MIN_N);
+  const isLock = c => tab === 'safe' && safeOk && Math.round(100 * c.ch) >= o.th.safe;
+  const rows = tab === 'safe'
+    ? (o.lists.safe || []).slice().sort((a, b) => b.ch - a.ch).slice(0, 10)
+    : (o.lists.value || []).filter(c => Math.round(100 * c.edge) >= o.th.value).sort((a, b) => b.edge - a.edge).slice(0, 10);
   if (!o.live) h += '<div class="small muted" style="padding:6px 0 2px;text-align:center">No games today</div>';
   else if (!rows.length) h += '<div class="small muted" style="padding:6px 0 2px;text-align:center">' + (o.loading ? 'Loading\u2026' : 'Nothing today') + '</div>';
   else {
-    h += '<div style="display:flex;gap:8px;font-size:.62rem;letter-spacing:.06em;color:var(--muted,#8b96a5);padding:2px 0"><span style="flex:1"></span><span style="min-width:44px;text-align:right">DK</span><span style="min-width:38px;text-align:right">CHANCE</span></div>' +
-      rows.map(c => '<div style="display:flex;gap:8px;align-items:baseline;border-top:1px solid rgba(255,255,255,.07);padding:6px 0;font-size:.78rem">' +
+    h += rows.map(c => { const lk = isLock(c);
+      return '<div style="display:flex;gap:8px;align-items:center;border-top:1px solid rgba(255,255,255,.07);padding:6px 0;font-size:.78rem' + (tab === 'safe' && !lk ? ';opacity:.45' : '') + '">' +
         '<span style="flex:1;line-height:1.3"><b>' + esc(c.r.name) + '</b> ' + esc(o.pickText(c)) + '</span>' +
         '<span style="min-width:44px;text-align:right;font-variant-numeric:tabular-nums">' + ENG.lineTxt(c.price) + '</span>' +
-        '<b style="min-width:38px;text-align:right;color:' + A + '">' + Math.round(100 * c.ch) + '%</b></div>').join('');
+        (tab === 'safe' ? '<span style="min-width:46px;text-align:right">' + (lk ? '<b style="font-size:.64rem;letter-spacing:.08em;color:#08130b;background:var(--green,#39d98a);border-radius:5px;padding:2px 6px">LOCK</b>' : '') + '</span>' : '') +
+        '</div>'; }).join('');
   }
   // the owner's look under the hood
   if (ENG.isOwner() && (L.factors || []).length){

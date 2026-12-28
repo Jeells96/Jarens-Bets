@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=3"></script>
+<script src="./learner.js?v=4"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -483,6 +483,8 @@ const CNT_STATS = { tpm: 1, stl: 1, blk: 1 };
 function statTol(stat){ return CNT_STATS[stat] ? hitTol('cnt') : hitTol('stat'); }
 
 function lockTh(key){
+  // player props: the bar the graded record says reaches the 80% target
+  if (key === 'lrnSafe'){ const a = state.lrnAutoTh !== undefined ? state.lrnAutoTh : (CAT_RECORDS && CAT_RECORDS.lrnTh); if (a != null) return a; }
   const lt = (state.settings && state.settings.lockThresholds) || {};
   const v = +lt[key];
   return isFinite(v) && lt[key] !== '' && lt[key] != null ? Math.max(0, Math.min(99, v)) : LOCK_DEFAULTS[key];
@@ -2407,6 +2409,7 @@ function learnerPass(byDate){
   const pk = LRN.picks(LRN.walk(inst));
   const U = LRN.units(pk);
   for (const x of U) (state.seasonUnits[x.date] = state.seasonUnits[x.date] || []).push(x.u);
+  state.lrnAutoTh = ENG.lrnTh(state.seasonUnits);
   const models = LRN.trainAll(inst);
   state.learner = { t: new Date().toISOString(), models: models, factors: LRN.factorReport(pk, models),
     inst: inst.length, from: inst[0].date, to: inst[inst.length - 1].date };
@@ -2558,7 +2561,7 @@ function saveGateSummary(){
     delete c.dec;
   }
   top.forEach(function(e){ for (const k in cats) if (agg[k] && agg[k].label === e.label && cats[k].px != null) e.px = cats[k].px; });
-  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats };
+  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null };
   try { localStorage.setItem('hiq_gate', JSON.stringify(summary)); } catch (e) {}
   if (fbReady()){ fbWrite(FB_NS, 'allTime', summary).catch(function(){}); }
   return summary;
