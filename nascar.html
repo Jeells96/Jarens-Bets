@@ -1045,7 +1045,8 @@ async function runCronGrade(){
     clog('mirroring race records to ' + FB_RECS);
     const mirrored = await pushRecsFB(clog);
     /* RETENTION: keep the last two seasons — prune older docs. */
-    try {
+    // listing whole collections costs a read per document: once a day is plenty
+    if (new Date().getUTCHours() < 2) try {
       let pruned = 0;
       for (const col of [FB_RECS, FB_ACC]){
         const ids = await fbListColIds(col);

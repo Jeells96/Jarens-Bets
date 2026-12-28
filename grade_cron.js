@@ -10,6 +10,7 @@
 
 const { chromium } = require('playwright');
 const { relayEspn } = require('./espn_relay');
+const { attachFsCache } = require('./fs_cache');
 
 const BASE = 'https://jeells96.github.io/Jarens-Bets/';
 const ALL = {
@@ -38,6 +39,7 @@ const APPS = key ? (key === 'notify' ? [ALL.notify] : [ALL[key], ALL.notify]) : 
     console.log('\n=== ' + app.name + ' ===\n    ' + url);
     const context = await browser.newContext();
     const espn = await relayEspn(context); // ESPN refuses GitHub's servers; Cloudflare relays it
+    const fsc = await attachFsCache(context, (m) => console.log('    ' + m)); // stored history from disk, not Firestore reads
     const page = await context.newPage();
     page.on('console', (msg) => {
       const t = msg.text();
@@ -74,6 +76,7 @@ const APPS = key ? (key === 'notify' ? [ALL.notify] : [ALL[key], ALL.notify]) : 
       console.log('    FAILED to load: ' + e.message);
     } finally {
       { const e = espn(); if (e.relayed || e.failed || e.direct) console.log('    ESPN via Cloudflare: ' + e.relayed + ' request(s)' + (e.failed ? ', ' + e.failed + ' failed' : '') + (e.direct ? ' · DraftKings lines direct: ' + e.direct : '')); }
+      { const c = fsc(); if (c.served || c.listsFromCache || c.listsRebuilt) console.log('    Firestore cache: ' + c.served + ' doc(s) from disk, ' + c.listsFromCache + ' listing(s) from disk, ' + c.listsRebuilt + ' rebuilt, ' + c.fetched + ' fetched'); }
       await context.close();
     }
   }

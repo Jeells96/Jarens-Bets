@@ -1783,7 +1783,8 @@ async function runCronGrade(){
     const pushed = await pushRecsFB();
     /* RETENTION: one rolling season — prune cloud docs dated before this
        season's start (nothing to prune until the SEASON const rolls over). */
-    try {
+    // listing whole collections costs a read per document: once a day is plenty
+    if (new Date().getUTCHours() < 2) try {
       let pruned = 0;
       for (const col of [FB_RECS, FB_ACC]){
         const url = 'https://firestore.googleapis.com/v1/projects/' + FB.projectId +

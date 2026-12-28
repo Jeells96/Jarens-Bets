@@ -522,7 +522,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28s';
+var BOARD_BUILD = '2026-12-29a';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -880,6 +880,24 @@ function countUp(el, target){
   requestAnimationFrame(step);
 }
 
+/* A small on-phone store (IndexedDB) for what must persist. Every app on this
+   site shares one ~5 MB localStorage, and the apps' cached history can fill
+   it — after which a localStorage save fails silently. IndexedDB has its own,
+   much larger allowance. */
+var KV = (function(){
+  var dbp = null;
+  function db(){
+    if (!dbp) dbp = new Promise(function(res, rej){
+      try { var q = indexedDB.open('board_kv', 1); q.onupgradeneeded = function(){ q.result.createObjectStore('kv'); }; q.onsuccess = function(){ res(q.result); }; q.onerror = function(){ rej(q.error); }; }
+      catch (e){ rej(e); }
+    });
+    return dbp;
+  }
+  return {
+    get: function(k){ return db().then(function(d){ return new Promise(function(res){ try { var q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = function(){ res(q.result); }; q.onerror = function(){ res(undefined); }; } catch (e){ res(undefined); } }); }).catch(function(){ return undefined; }); },
+    set: function(k, v){ return db().then(function(d){ return new Promise(function(res){ try { var t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = function(){ res(true); }; t.onerror = function(){ res(false); }; } catch (e){ res(false); } }); }).catch(function(){ return false; }); }
+  };
+})();
 /* Every app's top categories, kept for the View stats dropdown. */
 var BOARD_STATS = {};
 function useFreeMlb(){ return !appGranted('mlb'); }   // only the free app → show it in Premium's place
@@ -940,6 +958,16 @@ function fillResult(s, result){
     if (result.data.t){ var ageDays = (Date.now() - new Date(String(result.data.t)).getTime()) / 86400000; stale = ageDays > (s.key === 'nfl' ? 8 : 2.5); }
     BOARD_STATS[s.key] = { markets: mk, t: result.data.t, stale: stale };
     bbChip(s.key); renderStats();
+    if (!s._cached) KV.set('tile_' + s.key, JSON.stringify(result.data));   // shown if a later read fails
+    return;
+  }
+  // A read failed: show the last record this phone saw (its date says how old) before any message.
+  if (!s._cached && !result.skipped){
+    KV.get('tile_' + s.key).then(function(v){
+      var d = null; try { d = v ? JSON.parse(v) : null; } catch (e) {}
+      if (d && d.markets && d.markets.length) fillResult(Object.assign({}, s, { _cached: true }), { data: d });
+      else fillResult(Object.assign({}, s, { _cached: true }), result);
+    });
     return;
   }
   // Honest non-numeric states — direction, not apology, per the copy voice.
@@ -4343,9 +4371,31 @@ async function slPremiumLane(cfgs){
     : !locks.length ? 'No confirmed locks in an 80%+ category' + (SL_DATE ? ' that day.' : ' today.') : '';
   return { name: 'Diamond IQ Premium', key: 'mlb', locks: locks, note: note };
 }
+/* A Firestore doc as JSON (apps store theirs as one JSON string in "data"). */
+async function slReadJson(cfg, path){
+  var raw = await fsGetRaw(cfg, path);
+  if (!raw || !raw.fields) return null;
+  if (raw.fields.data && raw.fields.data.stringValue){ try { return JSON.parse(raw.fields.data.stringValue); } catch (e){ return null; } }
+  var f = fsFields(raw.fields);
+  if (typeof f.locks === 'string'){ try { f.locks = JSON.parse(f.locks); } catch (e){ f.locks = null; } }
+  return f;
+}
 async function slUnitsLane(cfgs, opts){
-  var data = await slEnsure(opts.cacheKey, opts.coll, NFLP, opts.unitsField || 'data');
-  var qual = slQualified(opts.rates(data.units));
+  /* Each daily app's grading run publishes its per-bet-type record (at the
+     shared lock settings) in one summary doc: one read, and the same numbers
+     the app itself shows. Re-reading every graded day was hundreds of reads
+     per look, on a 50,000-a-day free quota. The old path stays as a fallback. */
+  var sum = opts.summaryDoc ? await slReadJson(NFLP, opts.summaryDoc) : null;
+  var data, qual;
+  if (sum && sum.cats && Object.keys(sum.cats).length){
+    var agg = {};
+    Object.keys(sum.cats).forEach(function(k){ var c = sum.cats[k]; if (c && c.n) agg[k] = { h: c.hit, n: c.n }; });
+    data = { units: [1] }; qual = slQualified(agg);
+    if (sum.lrnTh != null) opts.rates([], sum.lrnTh);   // sets the lane's props bar for judging past days' units
+  } else {
+    data = await slEnsure(opts.cacheKey, opts.coll, NFLP, opts.unitsField || 'data');
+    qual = slQualified(opts.rates(data.units));
+  }
   /* PAST DATE — read that date's own graded units (they carry the pick text and
      the real outcome), so a past day shows exactly what the Super Locks were
      and whether they hit. Gridline stores by week, not by day, so it opts out. */
@@ -4369,18 +4419,9 @@ async function slUnitsLane(cfgs, opts){
     return { name: opts.name, key: opts.key, locks: plocks,
       note: !punits.length ? 'No graded slate stored for this date.' : (!plocks.length ? 'No locks in an 80%+ category that day.' : '') };
   }
-  var raw = await fsGetRaw(NFLP, opts.todayDoc);
-  var td = null;
-  if (raw && raw.fields){
-    if (raw.fields.data && raw.fields.data.stringValue){ try { td = JSON.parse(raw.fields.data.stringValue); } catch (e) {} }
-    else {
-      var f = fsFields(raw.fields);
-      if (typeof f.locks === 'string'){ try { f.locks = JSON.parse(f.locks); } catch (e){ f.locks = null; } }
-      td = f;
-    }
-  }
-  // judge player props at the bar the app published with tonight's locks
-  if (td && td.lrnTh != null) qual = slQualified(opts.rates(data.units, td.lrnTh));
+  var td = await slReadJson(NFLP, opts.todayDoc);
+  // judge player props at the bar the app published with tonight's locks (the summary already is)
+  if (!sum && td && td.lrnTh != null) qual = slQualified(opts.rates(data.units, td.lrnTh));
   var locks = [];
   // Weekly sports (NFL, NASCAR) publish one slate for the WHOLE week — accept
   // a doc up to maxAgeDays old; daily sports still require today's date.
@@ -4410,13 +4451,13 @@ function slLanes(cfgs){
   var nbaTh = cfgs.nbaTh, iceTh = cfgs.iceTh;   // with the player-props bar the graded record sets
   return Promise.all([
     slPremiumLane(cfgs),
-    slUnitsLane(cfgs, { cacheKey: 'nba', coll: 'nba_accuracy', todayDoc: 'nba/today', name: 'The Key', key: 'nba',
+    slUnitsLane(cfgs, { cacheKey: 'nba', coll: 'nba_accuracy', todayDoc: 'nba/today', summaryDoc: 'nba/allTime', name: 'The Key', key: 'nba',
       rates: function(u, pth){ nbaTh = slWithPropsTh(cfgs.nbaTh, u, pth); return nbaRates(u, nbaTh, cfgs.nbaTol); },
       qualifies: function(u){ var TH = NBA_TH_MAP; return TH[u.cat] && u.metric != null && u.metric >= (nbaTh[TH[u.cat]] || 0); },
       hitOf: function(u){ return !!u.hit; },
       labels: NBA_LABELS,
       season: 'NBA runs Oct–Jun' }),
-    slUnitsLane(cfgs, { cacheKey: 'ice', coll: 'nhl_accuracy', todayDoc: 'nhl/today', name: 'Icing', key: 'hockey',
+    slUnitsLane(cfgs, { cacheKey: 'ice', coll: 'nhl_accuracy', todayDoc: 'nhl/today', summaryDoc: 'nhl/allTime', name: 'Icing', key: 'hockey',
       rates: function(u, pth){ iceTh = slWithPropsTh(cfgs.iceTh, u, pth); return iceRates(u, iceTh, cfgs.iceTol); },
       qualifies: function(u){ var TH = ICE_TH_MAP; return TH[u.cat] && u.metric != null && u.metric >= (iceTh[TH[u.cat]] || 0); },
       hitOf: function(u){ return !!u.hit; },
@@ -4427,7 +4468,7 @@ function slLanes(cfgs){
       qualifies: function(){ return false; }, hitOf: function(){ return null; },
       labels: NFL_LABELS,
       season: 'NFL runs Sep–Feb' }),
-    slUnitsLane(cfgs, { cacheKey: 'nascar', coll: 'nascar_accuracy', todayDoc: 'nascar/today', name: "Pete's Picks", key: 'nascar', maxAgeDays: 6,
+    slUnitsLane(cfgs, { cacheKey: 'nascar', coll: 'nascar_accuracy', todayDoc: 'nascar/today', summaryDoc: 'nascar/allTime', name: "Pete's Picks", key: 'nascar', maxAgeDays: 6,
       rates: function(u){ return nascarRates(u, cfgs.nascarTh); },
       qualifies: function(u){ var TH = { winner:'winner', top5:'top5', top10:'top10', top15:'top15', h2h:'h2h' }; return TH[u.cat] && u.metric != null && u.metric >= cfgs.nascarTh[TH[u.cat]]; },
       hitOf: function(u){ return !!u.hit; },
@@ -5220,16 +5261,35 @@ document.addEventListener('DOMContentLoaded', boot);
      log) or cleared in the log. Opening The Board alone clears nothing.
      Read/cleared marks live on this device. */
   var ALOG_KEY = 'jb_alerts_v1', LOG_CACHE = null, PREFS_CACHE = null;
+  var ALOG_MEM = null;   // the truth for this session; saves can't silently lose a clear
   function alogState(){
+    if (ALOG_MEM) return ALOG_MEM;
     var st = null; try { st = JSON.parse(localStorage.getItem(ALOG_KEY) || 'null'); } catch (e) {}
     if (!st || typeof st !== 'object'){
       st = { since: Date.now(), read: {}, cleared: {} };   // alerts from before this device started counting start out read
       try { localStorage.setItem(ALOG_KEY, JSON.stringify(st)); } catch (e) {}
     }
     st.read = st.read || {}; st.cleared = st.cleared || {};
+    ALOG_MEM = st;
     return st;
   }
-  function alogSave(st){ try { localStorage.setItem(ALOG_KEY, JSON.stringify(st)); } catch (e) {} }
+  function alogSave(st){
+    ALOG_MEM = st;
+    var j = JSON.stringify(st);
+    try { localStorage.setItem(ALOG_KEY, j); } catch (e) {}
+    KV.set(ALOG_KEY, j);
+  }
+  // what this phone cleared or read before, from the store that can't fill up
+  KV.get(ALOG_KEY).then(function(v){
+    var o = null; try { o = v ? JSON.parse(v) : null; } catch (e) {}
+    if (!o) return;
+    var st = alogState();
+    if (o.since && o.since < st.since) st.since = o.since;
+    Object.keys(o.read || {}).forEach(function(id){ st.read[id] = 1; });
+    Object.keys(o.cleared || {}).forEach(function(id){ st.cleared[id] = 1; });
+    ALOG_MEM = st;
+    if (LOG_CACHE){ paintUnread(unreadOf(LOG_CACHE).length); var w = document.getElementById('lg-wrap'); if (w) w.innerHTML = logHtml(LOG_CACHE); }
+  });
   function visibleToMe(a){
     var k = a.kind;
     if ((k === 'signups' || k === 'scratches' || k === 'test') && !ownerHere()) return false;
