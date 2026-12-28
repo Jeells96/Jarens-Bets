@@ -437,7 +437,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28i';
+var BOARD_BUILD = '2026-12-28j';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -1902,7 +1902,7 @@ var PREM_KNOBS = [
 ];
 var FREE_KNOBS = [['hits','Batter hits'],['tb','Total bases'],['hr','Home runs'],['bb','Batter walks'],['bbat','Batter strikeouts'],['k','Pitcher strikeouts'],['pbb','Pitcher walks'],['hrLine','HR line'],['gnoHR','No-HR game'],['gmultiHR','Multi-HR game']];
 var NBA_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['dk','vs DK game lines (ML \u00b7 total \u00b7 spread) \u00b7 lock \u2265 % chance'],['dkprops','vs DK player props & team points O/U \u00b7 lock \u2265 % chance'],['lrnSafe','Learned safest player props \u00b7 lock \u2265 % learned chance'],['lrnValue','Learned value player props \u00b7 lock \u2265 points above DK\u2019s price'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['stat','Model Lab only \u00b7 stat tolerance \u00b1'],['cnt','Model Lab only \u00b7 count tolerance \u00b1']];
-var ICE_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['props','Goal/point scorers \u00b7 lock \u2265 %'],['dk','vs DK lines (ML \u00b7 total \u00b7 puck line) \u00b7 lock \u2265 % chance'],['dkou','1st-period O/U vs DK \u00b7 lock \u2265 % chance'],['goals','Model Lab only \u00b7 total tolerance \u00b1'],['p1','Model Lab only \u00b7 1st-period tolerance \u00b1']];
+var ICE_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['props','Goal/point scorers \u00b7 lock \u2265 %'],['dk','vs DK lines (ML \u00b7 total \u00b7 puck line) \u00b7 lock \u2265 % chance'],['dkou','1st-period O/U vs DK \u00b7 lock \u2265 % chance'],['lrnSafe','Learned safest player props \u00b7 lock \u2265 % learned chance'],['lrnValue','Learned value player props \u00b7 lock \u2265 points above DK\u2019s price'],['goals','Model Lab only \u00b7 total tolerance \u00b1'],['p1','Model Lab only \u00b7 1st-period tolerance \u00b1']];
 var NASCAR_KNOBS = [['winner','Race winner \u00b7 show \u2265 %'],['top5','Top 5 \u00b7 lock \u2265 %'],['top10','Top 10 \u00b7 lock \u2265 %'],['top15','Top 15 \u00b7 lock \u2265 %'],['h2h','Head-to-head \u00b7 lock \u2265 %']];
 var NFL_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['anytimeTd','Anytime TD \u00b7 lock \u2265 %'],['firstTd','First TD \u00b7 lock \u2265 %'],['dk','vs DK lines (ATS \u00b7 receptions \u00b7 pass TDs) \u00b7 lock \u2265 % chance'],['dkou','Totals \u00b7 team points \u00b7 yards O/U vs DK \u00b7 lock \u2265 % chance'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['yds','Model Lab only \u00b7 yards tolerance \u00b1']];
 var PREVIEW_CACHE = {};
@@ -2029,8 +2029,8 @@ function nbaRates(units, th, tol){
 // stored as {data:<json>}). Mirrors hockey.html unitQualifies/unitHit exactly.
 /* Icing's bet types: winner, goal/point scorers (yes/no), and lines graded
    against DraftKings. Its old ±T total and 1st-period checks are not bets. */
-var ICE_TH_MAP = { winner:'winner', goal:'props', point:'props', dkML:'dk', dkTotal:'dk', dkPuck:'dk', dkP1:'dkou' };
-var ICE_LABELS = { winner: 'Winner', goal: 'Goal scorer', point: 'Point scorer', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkPuck: 'vs DK puck line', dkP1: 'vs DK 1st period' };
+var ICE_TH_MAP = { winner:'winner', goal:'props', point:'props', dkML:'dk', dkTotal:'dk', dkPuck:'dk', dkP1:'dkou', lrnSafe:'lrnSafe', lrnValue:'lrnValue' };
+var ICE_LABELS = { winner: 'Winner', goal: 'Goal scorer', point: 'Point scorer', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkPuck: 'vs DK puck line', dkP1: 'vs DK 1st period', lrnSafe: 'Learned safest props', lrnValue: 'Learned value props' };
 function iceRates(units, th, tol){
   var TH = ICE_TH_MAP;
   var TOLK = {};
@@ -2672,7 +2672,7 @@ async function openSettingsPanel(){
   var FREE_DEF = { hits: 79.5, tb: 72, hr: 72, bb: 72, k: 72, pbb: 72, bbat: 72, hrLine: 72, gnoHR: 72, gmultiHR: 72 };
   var NBA_TH_DEF = { winner: 60, dk: 0, dkprops: 70, lrnSafe: 85, lrnValue: 3 }, NBA_TOL_DEF = { pts: 4, stat: 3, cnt: 1 };
   var NFL_TH_DEF = { winner: 55, anytimeTd: 50, firstTd: 0, yards: 0, lines: 0, dk: 55, dkou: 70 }, NFL_TOL_DEF = { pts: 3, yds: 10 };
-  var ICE_TH_DEF = { winner: 58, props: 40, dk: 0, dkou: 70 }, ICE_TOL_DEF = { goals: 1, p1: 1 };
+  var ICE_TH_DEF = { winner: 58, props: 40, dk: 0, dkou: 70, lrnSafe: 85, lrnValue: 5 }, ICE_TOL_DEF = { goals: 1, p1: 1 };
   var NASCAR_TH_DEF = { winner: 0, top5: 45, top10: 58, top15: 68, h2h: 60 };
   var premCfg = {}; Object.keys(PREM_DEF).forEach(function(k){ premCfg[k] = (premCfgRaw && typeof premCfgRaw[k] === 'number') ? premCfgRaw[k] : PREM_DEF[k]; });
   var freeCfg = {}; Object.keys(FREE_DEF).forEach(function(k){ freeCfg[k] = (typeof freeLocks[k] === 'number') ? freeLocks[k] : FREE_DEF[k]; });
@@ -3852,7 +3852,7 @@ async function openSettingsPanel(){
       ICE_TH_MAP,
       {},
       tolVals, 'metric', 'cat', 'adelta', 'hit');
-    var L = { winner:'Winner lock %', props:'Goal/point scorers lock %', dk:'vs DK lines lock %', dkou:'1st-period O/U lock %' };
+    var L = { winner:'Winner lock %', props:'Goal/point scorers lock %', dk:'vs DK lines lock %', dkou:'1st-period O/U lock %', lrnSafe:'Learned safest lock %' };
     return '<div class="hint" style="padding:6px 0 2px">to hit ' + target + '% at the current tolerances</div>' +
       Object.keys(L).map(function(k){ return suggRow(L[k], solveTarget(pools[k] || [], target)); }).join('');
   });
@@ -4064,7 +4064,7 @@ async function slConfigs(){
     prem: prem,
     nbaTh: Object.assign({ winner: 60, dk: 0, dkprops: 70, lrnSafe: 85, lrnValue: 3 }, (nbaCfg && nbaCfg.lockThresholds) || {}),
     nbaTol: Object.assign({ pts: 4, stat: 3, cnt: 1 }, (nbaCfg && nbaCfg.hitTol) || {}),
-    iceTh: Object.assign({ winner: 58, lines: 0, props: 40, dk: 0, dkou: 70 }, (iceCfg && iceCfg.lockThresholds) || {}),
+    iceTh: Object.assign({ winner: 58, lines: 0, props: 40, dk: 0, dkou: 70, lrnSafe: 85, lrnValue: 5 }, (iceCfg && iceCfg.lockThresholds) || {}),
     iceTol: Object.assign({ goals: 1, p1: 1 }, (iceCfg && iceCfg.hitTol) || {}),
     nflTh: Object.assign({ winner: 55, anytimeTd: 50, firstTd: 0, yards: 0, lines: 0, dk: 55, dkou: 70 }, (nflCfg && nflCfg.lockThresholds) || {}),
     nflTol: Object.assign({ pts: 3, yds: 10 }, (nflCfg && nflCfg.hitTol) || {}),
@@ -4194,6 +4194,25 @@ async function slPremiumLane(cfgs){
       });
     });
   }
+  /* Learned Safest props (app_settings/prem_learner): same 80%+ rule as every
+     category, judged on the learner's own walk-forward record at its bet line. */
+  try {
+    var lrw = await fsGetRaw(ADMIN, 'app_settings/prem_learner');
+    var lr = lrw ? fsFields(lrw.fields || {}) : null;
+    if (lr && lr.today && lr.today.date === today){
+      var G = []; try { G = JSON.parse(lr.graded || '[]'); } catch (e) {}
+      var gs = G.filter(function(g){ return g[1] === 's' && g[2] >= 85; });
+      var gh = gs.filter(function(g){ return g[3]; }).length, gpct = gs.length ? Math.round(100 * gh / gs.length) : 0;
+      if (gs.length >= 30 && gpct >= 80){
+        var KW = { h: 'hit', hr: 'home run', so: 'strikeout', bb: 'walk', tb: 'total bases', pk: 'pitcher strikeouts', pha: 'hits allowed', pbb: 'walks allowed' };
+        (lr.today.safe || []).forEach(function(c){
+          var g = Math.round(100 * c.ch); if (g < 85) return;
+          var what = c.over && c.line === 0.5 ? '1+ ' + KW[c.k] : (c.over ? 'OVER ' : 'UNDER ') + c.line + ' ' + (KW[c.k] || c.k);
+          locks.push({ cat: 'LEARNED SAFEST PROPS', key: 'lrnSafe', kind: 'prop', gm: c.gm || '', catPct: gpct, catN: gs.length, desc: c.n + ' — ' + what + ' (DK ' + (c.price > 0 ? '+' : '') + c.price + ')', metric: g, hit: null, unconf: !!c.unconf });
+        });
+      }
+    }
+  } catch (e) {}
   var note = !Object.keys(qual).length ? 'No Diamond IQ category is at 80%+ yet.'
     : !day ? (SL_DATE ? 'No board was saved for this date.' : 'Today’s board isn’t saved yet — it lands during the daily picks run.')
     : !locks.length ? 'No confirmed locks in an 80%+ category' + (SL_DATE ? ' that day.' : ' today.') : '';

@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
+<script src="./learner.js?v=1"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -107,7 +108,9 @@ const CAT_META = {
   dkML:   { label: 'vs DK · ML value',    th: 'dk',     short: 'DK ML' },
   dkTotal:{ label: 'vs DK · Total O/U',   th: 'dk',     short: 'DK Tot' },
   dkPuck: { label: 'vs DK · Puck Line',   th: 'dk',     short: 'DK Puck' },
-  dkP1:   { label: 'vs DK · 1st period O/U', th: 'dkou', short: 'DK P1' }
+  dkP1:   { label: 'vs DK · 1st period O/U', th: 'dkou', short: 'DK P1' },
+  lrnSafe:  { label: 'Learned · Safest player props', th: 'lrnSafe', short: 'Lrn Safe' },
+  lrnValue: { label: 'Learned · Value player props', th: 'lrnValue', short: 'Lrn Value' }
 };
 function betCats(){ return Object.keys(CAT_META).filter(function(k){ return !CAT_META[k].hide; }); }
 /* Chances against a real line, from the model's expected goals (Poisson).
@@ -152,10 +155,19 @@ async function fetchDkLines(eid){
   const r = await fetch('https://sports.core.api.espn.com/v2/sports/hockey/leagues/nhl/events/' + eid + '/competitions/' + eid + '/odds/100/propBets?limit=1000', { cache: 'no-store' });
   if (r.status === 404) return {};
   if (!r.ok) throw new Error('ESPN props ' + r.status);
-  const j = await r.json(), out = {};
+  const j = await r.json(), out = {}, px = {}, seen = {};
   for (const it of (j.items || [])){
-    if (it.type && it.type.name === '1st Period Total Goals'){ const pg = dkPreGame(it, tip); if (pg) out.p1 = pg.line; }
+    const tn = it.type && it.type.name;
+    if (tn === '1st Period Total Goals'){ const pg = dkPreGame(it, tip); if (pg) out.p1 = pg.line; continue; }
+    // player props for the learner: pre-game line + price only (see dkPreGame)
+    const t = NLRN_TYPES[tn], m = t && String((it.athlete && it.athlete.$ref) || '').match(/athletes\/(\d+)/);
+    if (!m) continue;
+    if (t[1] === 'yes'){
+      const o = (it.odds && it.odds.american) || {}, after = !tip || !!(it.lastUpdated && String(it.lastUpdated) > tip), am = after ? +o.open : +o.value;
+      if (isFinite(am)) ((px[m[1]] = px[m[1]] || {}).g = px[m[1]].g || {}).ms = [{ line: 0.5, o: am, oOpen: isFinite(+o.open) ? +o.open : null, openLine: 0.5 }];
+    } else ENG.addPx(px, seen, m[1], t[0], t[1], it, tip);
   }
+  if (Object.keys(px).length) out.px = px;
   // The game's own DraftKings lines (closing, once it's final): total, home puck line, moneylines
   try {
     const r2 = await fetch('https://sports.core.api.espn.com/v2/sports/hockey/leagues/nhl/events/' + eid + '/competitions/' + eid + '/odds', { cache: 'no-store' });
@@ -211,7 +223,7 @@ function dkP1Unit(rec, proj, lines){
     desc: c.side + ' ' + lines.p1 + ' 1st-period goals (proj ' + proj.p1 + ') → ' + a1 };
 }
 const TOL_KEY_BY_CAT = { total: 'goals', p1: 'p1' };
-const LOCK_DEFAULTS = { winner: 58, lines: 0, props: 40, dk: 0, dkou: 70 };  // dkou: over/unders vs DK lines
+const LOCK_DEFAULTS = { winner: 58, lines: 0, props: 40, dk: 0, dkou: 70, lrnSafe: 85, lrnValue: 5 };  // dkou: over/unders vs DK lines
 const TOL_DEFAULTS = { goals: 1, p1: 1 };
 const HOME_BUMP = 0.12;   // home-ice goals bump
 const PYTH_EX = 2.2;      // hockey Pythagorean exponent
@@ -539,6 +551,114 @@ function projectGame(game, ctx){
   return base;
 }
 
+/* ═══ SECTION: LEARNED PLAYER PROPS (learner.js) ═══════════════════════════
+   Goals, points and assists against DraftKings' PRE-GAME prices (ESPN, free).
+   Every nightly grading run retrains one model per stat on all graded lines;
+   the record is walk-forward (each pick from a model that had not seen that
+   game). Features include Icing's own goal/point formula as "mdl". Shots on
+   goal are priced too but stored records carry no shot counts, so they are
+   not graded. Model + factors: nhl/learner. */
+const NLRN_KINDS = { g: 'goals', pt: 'points', a: 'assists' };
+const NLRN_KIND_WORDS = { g: 'Goals', pt: 'Points', a: 'Assists' };
+const NLRN_FEATS = ['mdl', 'dk', 'hasDk', 'emp', 'emp5', 'toi5', 'toiTrend', 'oppGa', 'home', 'total', 'lineMove', 'priceMove', 'line', 'n'];
+const NLRN_WORDS = { mdl: "Icing's own goal/point model", dk: "DraftKings' price", hasDk: 'DraftKings posted both sides', emp: 'How often he has cleared this line (last 15 games)', emp5: 'How often he has cleared it (last 5)',
+  toi5: 'More ice time lately (last 5)', toiTrend: 'Ice time rising', oppGa: 'Opponent allows more goals', home: 'Home game', total: 'High game total',
+  lineMove: 'Line moved up since open', priceMove: 'Over price got more expensive since open', line: 'Higher line', n: 'Games of history' };
+const NLRN_TYPES = { 'Anytime Goalscorer': ['g', 'yes'], 'Goals Milestones': ['g', 'ms'], 'Total Points': ['pt', 'tot'], 'Points Milestones': ['pt', 'ms'], 'Total Assists': ['a', 'tot'], 'Assists Milestones': ['a', 'ms'] };
+/* Rows for every graded game (act = the player's real number) and, optionally,
+   tonight's priced players (act = null). recsByDate: loadRecs by date;
+   linesByDate[d][eid] = fetchDkLines output ({px, game}). */
+function nlrnBuild(recsByDate, linesByDate, regressGp, tonight){
+  const E = ENG, RG = regressGp || 12, out = [], P = {}, T = {};
+  let lgG = 0, lgN = 0;
+  const rowsFor = function(d, r, players, px, gl){
+    const lg = lgN ? lgG / lgN : 3.0;
+    for (const pl of players){
+      const pid = pl[0], ab = pl[2], p = P[pid], S = px[pid];
+      if (!S || !p || p.gp < 8) continue;
+      const home = ab === r.home.ab, opp = T[home ? r.away.ab : r.home.ab];
+      const oppF = opp && opp.n ? Math.max(0.7, Math.min(1.3, (opp.ga / opp.n) / lg)) : 1;
+      const gRate = (p.g + 0.10 * RG) / (p.gp + RG), ptRate = (p.pts + 0.28 * RG) / (p.gp + RG), aRate = Math.max(0.02, ptRate - gRate);
+      const l5 = p.h.slice(-5), l15 = p.h.slice(-15), toi5 = E.avg(l5.map(function(x){ return x[2]; }));
+      const act = pl[3] == null ? null : { g: pl[3], pt: pl[3] + pl[4], a: pl[4] };
+      for (const kind in NLRN_KINDS){
+        if (!S[kind]) continue;
+        const lam = (kind === 'g' ? gRate : kind === 'pt' ? ptRate : aRate) * oppF;
+        const val = function(x){ return kind === 'g' ? x[0] : kind === 'pt' ? x[0] + x[1] : x[1]; };
+        const ls = E.lineSet(S[kind]);
+        for (const L in ls){
+          const line = +L;
+          const f = Object.assign({ mdl: E.logit(E.poisGt(lam, line)), emp: l15.length ? E.avg(l15.map(function(x){ return val(x) > line ? 1 : 0; })) : 0.5,
+            emp5: l5.length ? E.avg(l5.map(function(x){ return val(x) > line ? 1 : 0; })) : 0.5, toi5: toi5, toiTrend: toi5 - p.toi / p.gp, oppGa: oppF, home: home ? 1 : 0,
+            total: gl && gl.total != null ? gl.total - 6 : 0, n: Math.min(p.gp, 82) / 82 }, E.priceFeats(ls[L], line));
+          out.push({ date: d, key: d + '|' + pid + '|' + kind, kind: kind, gm: r.away.ab + '@' + r.home.ab, name: p.name, line: line, px: ls[L], f: f, act: act ? act[kind] : null });
+        }
+      }
+    }
+  };
+  for (const d of Object.keys(recsByDate).sort()){
+    const recs = recsByDate[d] || [], day = (linesByDate && linesByDate[d]) || {};
+    for (const r of recs){ const L = day[String(r.id)]; if (L && L.px) rowsFor(d, r, r.players || [], L.px, L.game); }
+    for (const r of recs){   // after the day: form + team defense
+      if (r.home.g == null || r.away.g == null) continue;
+      [['home', 'away'], ['away', 'home']].forEach(function(sa){ const t = T[r[sa[0]].ab] = T[r[sa[0]].ab] || { ga: 0, n: 0 }; t.ga += r[sa[1]].g; t.n++; lgG += r[sa[0]].g; lgN++; });
+      for (const pl of (r.players || [])){ const p = P[pl[0]] = P[pl[0]] || { gp: 0, g: 0, pts: 0, toi: 0, h: [] };
+        p.name = pl[1]; p.ab = pl[2]; p.gp++; p.g += pl[3]; p.pts += pl[3] + pl[4]; p.toi += pl[5]; p.h.push([pl[3], pl[4], pl[5]]); }
+    }
+  }
+  for (const t of (tonight || [])){   // [{date, game:{id, home:{ab}, away:{ab}}, lines}]
+    if (!t.lines || !t.lines.px) continue;
+    const players = Object.keys(t.lines.px).filter(function(pid){ return P[pid] && (P[pid].ab === t.game.home.ab || P[pid].ab === t.game.away.ab); })
+      .map(function(pid){ return [pid, P[pid].name, P[pid].ab, null, null]; });
+    rowsFor(t.date, t.game, players, t.lines.px, t.lines.game);
+  }
+  return out;
+}
+const nlrnPick = function(c){ const w = NLRN_KINDS[c.r.kind]; return c.over && c.r.line === 0.5 ? (c.r.kind === 'g' ? 'anytime goal' : '1+ ' + w.replace(/s$/, '')) : (c.over ? 'OVER ' : 'UNDER ') + c.r.line + ' ' + w; };
+function learnerPass(){
+  const byDate = {}; for (const d of allRecDates()){ const r = loadRecs(d); if (r && r.length) byDate[d] = r; }
+  const inst = nlrnBuild(byDate, state.dkLines || {}, MODEL_W.regressGp).filter(function(r){ return r.act != null && r.act !== r.line; });
+  if (inst.length < 2000) return null;
+  inst.forEach(function(r){ r.y = r.act > r.line ? 1 : 0; });
+  const pk = ENG.picks(ENG.walk(inst, NLRN_FEATS, 1500));
+  const U = ENG.units(pk, function(c){ return c.r.name + ' ' + nlrnPick(c) + ' (DK ' + ENG.fmtPx(c.price) + ')'; });
+  for (const x of U) (state.seasonUnits[x.date] = state.seasonUnits[x.date] || []).push(x.u);
+  const models = ENG.trainAll(inst, NLRN_FEATS, 400);
+  state.learner = { t: new Date().toISOString(), models: models, factors: ENG.factorReport(pk, models, NLRN_FEATS, NLRN_WORDS, { dk: 'logit', mdl: 'logit' }),
+    inst: inst.length, from: inst[0].date, to: inst[inst.length - 1].date };
+  if (fbReady()) fbWrite(FB_NS, 'learner', state.learner).catch(function(){});
+  return { inst: inst.length, units: U.length, feats: Object.keys(models).map(function(k){ return k + ':' + models[k].feats.join('+'); }) };
+}
+async function loadLearner(){
+  if (state.learner || state.lrnLoading) return;
+  state.lrnLoading = true;
+  try { state.learner = await fbRead(FB_NS, 'learner'); } catch (e) {}
+  state.lrnLoading = false;
+  try { renderBets(); } catch (e) {}
+}
+/* Tonight's learned picks from the live DraftKings prices on screen. */
+function learnedTonight(ds, linesById){
+  const M = state.learner && state.learner.models;
+  if (!M || !state.slate || state.slate.date !== ds) return [];
+  const key = ds + ':' + Object.keys(linesById).filter(function(k){ return linesById[k]; }).length;
+  if (state.lrnTonight && state.lrnTonight.key === key) return state.lrnTonight.pk;
+  const byDate = {}; for (const d of allRecDates()){ if (d >= ds) break; const r = loadRecs(d); if (r && r.length) byDate[d] = r; }
+  const tonight = state.slate.games.filter(function(g){ return !g.completed && linesById[g.id]; }).map(function(g){ return { date: ds, game: g, lines: linesById[g.id] }; });
+  const rows = nlrnBuild(byDate, {}, MODEL_W.regressGp, tonight).filter(function(r){ return r.date === ds && M[r.kind]; });
+  const pk = ENG.picks(rows.map(function(r){ return { r: r, p: ENG.predict(M[r.kind], r.f) }; }));
+  state.lrnTonight = { key: key, pk: pk };
+  return pk;
+}
+function lrnSectionHtml(ds){
+  const live = ds === todayPT(), v = state.dkpView, linesById = (v && v.date === ds) ? v.games : {};
+  if (live && !(v && v.date === ds)) loadDkpView();
+  const pk = live ? learnedTonight(ds, linesById) : [];
+  return ENG.sectionHtml({ L: state.learner, title: 'PLAYER PROPS', words: NLRN_WORDS, kindWords: NLRN_KIND_WORDS, loadingModel: state.lrnLoading,
+    lists: { safe: pk.map(function(b){ return b.safe; }).filter(Boolean), value: pk.map(function(b){ return b.value; }).filter(Boolean) },
+    rec: catRate, th: { safe: lockTh('lrnSafe'), value: lockTh('lrnValue') }, open: HB.lrnOpen = HB.lrnOpen || {}, live: live, loading: live && !(v && v.date === ds),
+    pickText: nlrnPick, accent: '#b48cff', esc: esc, intro: 'Goals, points and assists against DraftKings\u2019 own pre-game price.' });
+}
+
 /* ═══ SECTION: GRADE (stored picks vs real results — read-time thresholds) ═══ */
 function lockTh(key){
   const lt = state.settings.lockThresholds || {};
@@ -670,6 +790,13 @@ async function regradeAll(onProg){
     }
     if (units.length){ state.seasonUnits[d] = units; graded++; unitCount += units.length; }
   }
+  try {
+    if (onProg) onProg('Learning player props…');
+    await new Promise(r => setTimeout(r, 0));
+    const L = learnerPass();
+    if (L){ unitCount += L.units; clog('learner: ' + L.inst + ' priced lines · ' + L.units + ' walk-forward picks · factors: ' + L.feats.join(', ')); }
+    else clog('learner: not enough priced player lines stored yet');
+  } catch (e){ clog('learner skipped: ' + e.message); }
   return { graded, unitCount, early };
 }
 function flatUnits(){
@@ -1027,8 +1154,10 @@ function renderBets(){
       '<button class="hbnav" data-n="-1" style="' + btn + '">‹ prev day</button>' +
       (ds !== today ? '<button class="hbnav" data-n="0" style="' + btn + ';border-color:rgba(255,93,93,.5);color:#ff5d5d;font-weight:800">today</button>' : '') +
       '<button class="hbnav" data-n="1" style="' + btn + '">next day ›</button>' +
-    '</div></div><!--MYB-->';
+    '</div></div><!--MYB--><!--LRN-->';
+  h = h.replace('<!--LRN-->', lrnSectionHtml(ds)); loadLearner();
   const wire = function(){
+    el.querySelectorAll('.lrnhead').forEach(function(b){ b.addEventListener('click', function(){ const k = b.getAttribute('data-k'); HB.lrnOpen[k] = !HB.lrnOpen[k]; renderBets(); }); });
     el.querySelectorAll('.mybbtn').forEach(function(b){ b.addEventListener('click', function(e){ e.stopPropagation(); mybToggle(b.getAttribute('data-key'), b.getAttribute('data-desc'), b.getAttribute('data-d')); renderBets(); }); });
     const mh = el.querySelector('.mybhead');
     if (mh) mh.addEventListener('click', function(){ HB.mybOpen = !HB.mybOpen; renderBets(); });
@@ -1518,6 +1647,9 @@ async function runCronGrade(){
       .sort((a, b) => b.pct - a.pct).slice(0, 3);
     const catsOut = {};
     for (const k in CAT_META){ const c = agg[k]; if (c && c.n) catsOut[k] = { hit: c.hit, n: c.n, label: c.label }; }
+    // profit per $100 where every graded pick carries DraftKings' price (learned props)
+    (function(){ const pr = {}; for (const u of flatUnits()){ if (u.px == null || !catsOut[u.cat] || !unitQualifies(u)) continue; const q = pr[u.cat] = pr[u.cat] || { s: 0, n: 0 }; q.n++; q.s += u.hit ? ENG.pay(u.px) : -1; }
+      for (const k in pr) if (pr[k].n === catsOut[k].n) catsOut[k].per100 = Math.round(1000 * pr[k].s / pr[k].n) / 10; })();
     const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut };
     await fbWrite(FB_NS, 'allTime', summary); // awaited — the verify below must see THIS write
     // verify-don't-trust: read the summary back before claiming success
@@ -1530,7 +1662,7 @@ async function runCronGrade(){
       const tdate = todayPT();
       let tgames = [];
       try { tgames = parseScoreboard(await fetchJSON(ESPN.scoreboard(tdate))); } catch (e) {}
-      const tlocks = [];
+      const tlocks = [], tlNight = {};
       const prior = priorRecords(tdate);
       if (tgames.length && prior.length >= 100){
         const tctx = { rates: teamRates(prior), players: playerRates(prior) };
@@ -1547,12 +1679,22 @@ async function runCronGrade(){
             const c = overUnderChance(proj.p1, tl.p1);
             if (c.conf >= lockTh('dkou')) tlocks.push({ cat: 'dkP1', gm: gm, desc: c.side + ' ' + tl.p1 + ' 1st-period goals (proj ' + proj.p1 + ')', metric: c.conf });
           }
+          if (tl) tlNight[gg.id] = tl;
           for (const pr of (proj.props || [])){
             if (pr.goalConf >= lockTh('props')) tlocks.push({ cat: 'goal', gm: gm, desc: pr.name + ' (' + pr.ab + ') — anytime goal', metric: pr.goalConf });
             if (pr.pointConf >= lockTh('props')) tlocks.push({ cat: 'point', gm: gm, desc: pr.name + ' (' + pr.ab + ') — 1+ point', metric: pr.pointConf });
           }
         }
       }
+      // learned safest player props, from tonight's live DraftKings prices
+      try {
+        if (state.learner && state.learner.models && Object.keys(tlNight).length){
+          const keep = state.slate; state.slate = { date: tdate, games: tgames }; state.lrnTonight = null;
+          const lpk = learnedTonight(tdate, tlNight); state.slate = keep; state.lrnTonight = null;
+          for (const b of lpk){ const c = b.safe; if (!c) continue; const sc = Math.round(100 * c.ch);
+            if (sc >= lockTh('lrnSafe')) tlocks.push({ cat: 'lrnSafe', gm: c.r.gm, desc: c.r.name + ' — ' + nlrnPick(c) + ' (DK ' + ENG.fmtPx(c.price) + ')', metric: sc }); }
+        }
+      } catch (e){ clog('learned locks skipped: ' + e.message); }
       await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks });
       clog('published ' + tlocks.length + ' lock(s) to nhl/today for the Board');
     /* CHAMPION vs CHALLENGER: with Lab weights applied, also grade the DEFAULT

@@ -17,6 +17,7 @@
 <title>Diamond IQ Premium v3.3</title>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+<script src="./learner.js?v=1"></script>
 <style>
 :root{
   --bg:#0B0E14; --card:#131824; --card2:#1A2130; --bdr:#232B3D;
@@ -2792,17 +2793,19 @@ function renderBetsView(){
       ${PB.date?'<button class="pbnav" data-n="0" style="flex:1;background:var(--card2,#182231);border:1px solid rgba(255,93,93,.5);color:var(--rd,#ff5d5d);border-radius:9px;padding:7px 0;font-size:.66rem;font-weight:800;cursor:pointer">today</button>':''}
       <button class="pbnav" data-n="1" style="flex:1;background:var(--card2,#182231);border:1px solid var(--bdr);color:var(--tx);border-radius:9px;padding:7px 0;font-size:.66rem;font-weight:700;cursor:pointer">next day ›</button>
     </div></div>`;
+  /* Learned props sit on top in every state (an off day still shows the record). */
+  html+=plrnHtml(dShown);plrnLoad();
   if(Dt.loading){
     html+=`<div class="empty"><b>Loading ${pretty}…</b>Pulling that day’s stored slate.</div>`;
-    el.innerHTML=html;wirePbNav(el);return;
+    el.innerHTML=html;wirePbNav(el);plrnWire(el);return;
   }
   if(Dt.none){
     html+=`<div class="empty"><b>No slate stored for ${pretty}.</b>${dShown>todayStr()?'Tomorrow’s board is projected automatically from the latest lineups on the next hourly run — check back shortly.':'That day was never generated.'}</div>`;
-    el.innerHTML=html;wirePbNav(el);return;
+    el.innerHTML=html;wirePbNav(el);plrnWire(el);return;
   }
   if(!haveAny){
     html+=`<div class="empty"><b>Building today’s bet slip…</b>The board loads itself in the background — this fills in the moment it’s ready.</div>`;
-    el.innerHTML=html;wirePbNav(el);return;
+    el.innerHTML=html;wirePbNav(el);plrnWire(el);return;
   }
   html+='<!--MYB-->';
   const anyUnconf=Object.keys(PB_META).some(m=>pbRows(m,Dt).some(x=>x.w));
@@ -2846,6 +2849,7 @@ function renderBetsView(){
   el.innerHTML=html.replace('<!--MYB-->',mybStripHtml());
   wirePbNav(el);
   wireMyb(el);
+  plrnWire(el);
   el.querySelectorAll('.pbhead').forEach(h=>h.addEventListener('click',()=>{const m=h.getAttribute('data-mk');PB.open[m]=!PB.open[m];renderBetsView();}));
   el.querySelectorAll('.pbname').forEach(nm=>nm.addEventListener('click',e=>{e.stopPropagation();const tok=nm.getAttribute('data-tok');PB.why=PB.why===tok?null:tok;renderBetsView();}));
 }
@@ -3381,6 +3385,166 @@ async function runLabPrem(){
   }
 }
 
+/* ═══ LEARNED PROPS — self-learning Safest / Value lists vs DraftKings ═══════
+   learner.js holds the engine. Each night (hourly grading run, retrain at most
+   every 6 hours) this joins every stored day's picks (Premium's own chance or
+   expectation) with DraftKings' PRE-GAME price for the same bet, read free from
+   ESPN, and learns which factors actually predict a win. The record shown is
+   walk-forward: every graded pick came from a model trained only on earlier
+   days. Prices: app_settings/mlbpx_{date}; model + record: app_settings/prem_learner. */
+const PLRN={doc:null,open:{},loading:false,tried:false};
+const PLRN_TH={safe:85,value:5};
+const PLRN_KINDS={
+  h:{src:'rows',res:'h',prob:true,word:'hits'},hr:{src:'hr',res:'hr',prob:true,word:'home runs'},
+  so:{src:'kB',res:'so',prob:true,word:'strikeouts'},bb:{src:'bbB',res:'bb',prob:true,word:'walks'},
+  tb:{src:'tb',res:'tb',exp:true,word:'total bases'},pk:{src:'kP',res:'pk',exp:true,word:'pitcher strikeouts'},
+  pha:{src:'phA',res:'ph',exp:true,word:'hits allowed'},pbb:{src:'bbP',res:'pbb',exp:true,word:'walks allowed'}};
+/* Factors the learner may use. Form over recent games is left out on purpose:
+   Premium only stores results for the players it picked, so a "last 15 games"
+   number would be built from a biased sample. */
+const PLRN_FEATS=['mdl','dk','hasDk','slot','total','lineMove','priceMove','line'];
+const PLRN_WORDS={mdl:'Premium\u2019s own prediction',dk:'DraftKings\u2019 price',hasDk:'DraftKings posted both sides',slot:'Lower in the batting order',total:'High game total',
+  lineMove:'Line moved up since open',priceMove:'Over price got more expensive since open',line:'Higher line'};
+const PLRN_KIND_WORDS={h:'Hits',hr:'Home runs',so:'Batter K',bb:'Batter walks',tb:'Total bases',pk:'Pitcher K',pha:'Hits allowed',pbb:'Walks allowed'};
+const PLRN_TYPES={'Total Hits':['h','tot'],'Hits Milestones':['h','ms'],'Home Runs Milestones':['hr','ms'],'Total Bases':['tb','tot'],'Total Bases Milestones':['tb','ms'],
+  'Strikeouts (Batter) Milestones':['so','ms'],'Total Walks (Batter)':['bb','tot'],'Walks (Batter) Milestones':['bb','ms'],
+  'Total Strikeouts':['pk','tot'],'Strikeouts Milestones':['pk','ms'],'Total Hits Allowed':['pha','tot'],'Walks Allowed':['pbb','tot'],'Total Walks Allowed':['pbb','tot']};
+const plrnNorm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\b(jr|sr|ii|iii|iv)\b/g,'').replace(/[^a-z]/g,'');
+async function plrnJSON(u){for(let a=0;a<3;a++){try{const r=await fetch(u,{cache:'no-store'});if(r.status===404)return null;if(r.ok)return await r.json();}catch(e){}await new Promise(s=>setTimeout(s,600*(a+1)));}return null;}
+/* One day of DraftKings pre-game MLB prices from ESPN: {eid:{tip,teams,p:{athlete:{kind:lines}},game,done}} */
+async function plrnPullDay(date,names){
+  const C='https://sports.core.api.espn.com/v2/sports/baseball/leagues/mlb/events/';
+  const sb=await plrnJSON('https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard?dates='+date.replace(/-/g,''));
+  const out={},evs=(sb&&sb.events)||[];
+  let i=0;
+  await Promise.all(Array.from({length:4},async()=>{while(i<evs.length){const ev=evs[i++];try{
+    const tip=ev.date?String(ev.date):null,c=(ev.competitions||[])[0]||{};
+    const g={tip,teams:(c.competitors||[]).map(t=>t.team&&t.team.abbreviation),done:!!(ev.status&&ev.status.type&&ev.status.type.completed),p:{}};
+    const seen={},j=await plrnJSON(C+ev.id+'/competitions/'+ev.id+'/odds/100/propBets?limit=1000');
+    for(const it of (j&&j.items)||[]){const t=PLRN_TYPES[it.type&&it.type.name];if(!t)continue;const m=String((it.athlete&&it.athlete.$ref)||'').match(/athletes\/(\d+)/);if(!m)continue;ENG.addPx(g.p,seen,m[1],t[0],t[1],it,tip);}
+    const od=await plrnJSON(C+ev.id+'/competitions/'+ev.id+'/odds');
+    const dk=((od&&od.items)||[]).find(x=>x.provider&&String(x.provider.id)==='100');
+    if(dk)g.game={total:dk.overUnder!=null?+dk.overUnder:null};
+    out[ev.id]=g;
+  }catch(e){}}}));
+  // names for every priced athlete we haven't met
+  const need=[];for(const e in out)for(const a in out[e].p)if(!names[a])need.push(a);
+  i=0;
+  await Promise.all(Array.from({length:6},async()=>{while(i<need.length){const a=need[i++];const j=await plrnJSON('https://sports.core.api.espn.com/v2/sports/baseball/leagues/mlb/athletes/'+a);if(j&&(j.displayName||j.fullName))names[a]=j.displayName||j.fullName;}}));
+  return out;
+}
+/* Training rows: one per (day, player, market, DraftKings line). */
+function plrnBuild(days,px,names){
+  const E=ENG,out=[];
+  for(const d of Object.keys(days).sort()){
+    const day=days[d],R=day.results||{},G=px[d]||{};
+    const byName={},dup={};
+    for(const e in G)for(const a in G[e].p){const n=plrnNorm(names[a]);if(!n)continue;if(byName[n]&&byName[n].e!==e)dup[n]=1;byName[n]={e,a};}
+    for(const kind in PLRN_KINDS){
+      const K=PLRN_KINDS[kind],list=K.src==='rows'?(day.rows||[]):((day.mk||{})[K.src]||[]);
+      for(const pr of list){
+        if(pr.gradeFlag)continue;
+        const id=String(pr.id),n=plrnNorm(pr.name),hit=byName[n];
+        if(!hit||dup[n])continue;
+        const s=G[hit.e].p[hit.a][kind];if(!s)continue;
+        const res=R[id]&&R[id][K.res]!=null?+R[id][K.res]:null;
+        const ls=E.lineSet(s),gl=G[hit.e].game||{};
+        for(const L in ls){
+          const line=+L;let pm=null;
+          if(K.prob&&pr.prob!=null&&line===0.5)pm=+pr.prob;
+          else if(K.exp&&pr.exp!=null)pm=E.poisGt(Math.max(0.05,+pr.exp),line);
+          if(pm==null)continue;
+          const f=Object.assign({mdl:E.logit(pm),slot:pr.slot!=null&&isFinite(+pr.slot)?+pr.slot:5,total:gl.total!=null?gl.total-8.5:0},E.priceFeats(ls[L],line));
+          out.push({date:d,key:d+'|'+id+'|'+kind,kind,gm:(G[hit.e].teams||[]).join('@'),name:pr.name,line,px:ls[L],f,act:res,live:!G[hit.e].done,unconf:!pr.verified});
+        }
+      }
+    }
+  }
+  return out;
+}
+const plrnPick=c=>{const w=PLRN_KINDS[c.r.kind].word;return c.over&&c.r.line===0.5?'1+ '+w.replace(/s$/,''):(c.over?'OVER ':'UNDER ')+c.r.line+' '+w;};
+/* Cron: refresh stored prices, retrain (6-hourly), and re-pick today. */
+async function plrnPass(log,force){
+  log=log||(()=>{});
+  const db=FBH.db,today=todayStr(),E=ENG;
+  let doc=null;try{const s=await withTO(db.collection('app_settings').doc('prem_learner').get(),12000);doc=s.exists?s.data():null;}catch(e){log('learner read failed: '+e.message);return;}
+  const names=Object.assign({},(doc&&doc.names)||{});
+  let models=doc&&doc.models?doc.models:null;
+  const stale=!!force||!doc||!doc.t||(Date.now()-Date.parse(doc.t))>6*3600e3;
+  const save={};
+  if(stale){
+    const snap=await withTO(db.collection('fable_hits').get(),30000);
+    const days={};snap.forEach(x=>{if(/^\d{4}-\d{2}-\d{2}$/.test(x.id)&&x.id<today){const v=x.data();days[x.id]={rows:v.rows||[],mk:v.mk||{},results:v.results||{}};}});
+    const px={};
+    for(const d of Object.keys(days).sort()){
+      let p=null;try{const s=await withTO(db.collection('app_settings').doc('mlbpx_'+d).get(),12000);if(s.exists)p=JSON.parse(s.data().games||'null');}catch(e){}
+      if(!p&&d>=addDays(today,-5)){   // finished days only, pulled once and kept
+        p=await plrnPullDay(d,names);
+        if(p&&Object.keys(p).length&&Object.values(p).every(g=>g.done)){try{await withTO(db.collection('app_settings').doc('mlbpx_'+d).set({games:JSON.stringify(p),t:new Date().toISOString()}),15000);log('stored DK prices for '+d);}catch(e){}}
+      }
+      if(p)px[d]=p;
+    }
+    const inst=plrnBuild(days,px,names).filter(r=>r.act!=null&&r.act!==r.line);inst.forEach(r=>{r.y=r.act>r.line?1:0;});
+    if(inst.length<2000){log('learner: only '+inst.length+' graded lines — not enough to learn yet');}
+    else{
+      const wf=E.walk(inst,PLRN_FEATS,800),pk=E.picks(wf);
+      models=E.trainAll(inst,PLRN_FEATS);
+      const graded=[];
+      for(const b of pk){
+        if(b.safe&&b.safe.hit!=null&&b.safe.ch>=0.7)graded.push([b.safe.r.date,'s',Math.round(100*b.safe.ch),b.safe.hit?1:0,b.safe.price]);
+        if(b.value&&b.value.hit!=null&&b.value.edge>=0.02)graded.push([b.value.r.date,'v',Math.round(100*b.value.edge),b.value.hit?1:0,b.value.price]);
+      }
+      const dates=Object.keys(px).sort();
+      Object.assign(save,{t:new Date().toISOString(),models,inst:inst.length,from:dates[0],to:dates[dates.length-1],graded:JSON.stringify(graded),
+        factors:E.factorReport(pk,models,PLRN_FEATS,PLRN_WORDS,{dk:'logit',mdl:'logit'})});
+      log('learner: '+inst.length+' graded DraftKings lines \u00b7 '+graded.length+' walk-forward picks \u00b7 '+Object.keys(models).map(k=>k+'='+models[k].feats.join('+')).join(' '));
+    }
+  }
+  if(models&&Object.keys(models).length){
+    try{
+      const s=await withTO(db.collection('fable_hits').doc(today).get(),12000);
+      if(s.exists){
+        const v=s.data(),px={[today]:await plrnPullDay(today,names)};
+        const rows=plrnBuild({[today]:{rows:v.rows||[],mk:v.mk||{},results:{}}},px,names).filter(r=>r.live&&models[r.kind]);
+        const pk=E.picks(rows.map(r=>({r,p:E.predict(models[r.kind],r.f)})));
+        const slim=c=>({n:c.r.name,gm:c.r.gm,k:c.r.kind,line:c.r.line,over:c.over,ch:Math.round(1000*c.ch)/1000,be:Math.round(1000*c.be)/1000,edge:Math.round(1000*c.edge)/1000,price:c.price,unconf:c.r.unconf});
+        save.today={date:today,t:new Date().toISOString(),safe:pk.map(b=>b.safe).filter(Boolean).map(slim),value:pk.map(b=>b.value).filter(Boolean).map(slim)};
+        log('learner: today '+save.today.safe.length+' priced lines');
+      }
+    }catch(e){log('learner today failed: '+e.message);}
+  }
+  save.names=names;
+  await withTO(db.collection('app_settings').doc('prem_learner').set(save,{merge:true}),20000);
+}
+async function plrnLoad(){
+  if(PLRN.tried)return;PLRN.tried=true;PLRN.loading=true;
+  try{const t0=Date.now();while(!FBH.ready&&Date.now()-t0<15000)await new Promise(r=>setTimeout(r,250));
+    const s=await withTO(FBH.db.collection('app_settings').doc('prem_learner').get(),15000);
+    if(s.exists){const d=s.data();try{d.gradedArr=JSON.parse(d.graded||'[]');}catch(e){d.gradedArr=[];}delete d.names;PLRN.doc=d;}
+  }catch(e){}
+  PLRN.loading=false;
+  try{renderBetsView();}catch(e){}
+}
+function plrnRec(cat){
+  const G=(PLRN.doc&&PLRN.doc.gradedArr)||[],k=cat==='lrnSafe'?'s':'v',th=cat==='lrnSafe'?PLRN_TH.safe:PLRN_TH.value;
+  const s=G.filter(g=>g[1]===k&&g[2]>=th);if(!s.length)return null;
+  const h=s.filter(g=>g[3]).length,pr=s.reduce((a,g)=>a+(g[3]?ENG.pay(g[4]):-1),0);
+  return {pct:Math.round(100*h/s.length),hit:h,n:s.length,per100:100*pr/s.length};
+}
+function plrnHtml(dShown){
+  if(typeof ENG==='undefined')return '';
+  const D=PLRN.doc,live=!!(D&&D.today&&D.today.date===dShown&&dShown===todayStr());
+  const wrap=c=>({r:{name:c.n+(c.unconf?' \u25cb':''),gm:c.gm,kind:c.k,line:c.line},over:c.over,ch:c.ch,be:c.be,edge:c.edge,price:c.price});
+  const html=ENG.sectionHtml({L:D,title:'PLAYER PROPS',words:PLRN_WORDS,kindWords:PLRN_KIND_WORDS,loadingModel:PLRN.loading,
+    lists:{safe:live?D.today.safe.map(wrap):[],value:live?D.today.value.map(wrap):[]},rec:plrnRec,th:PLRN_TH,open:PLRN.open,live,loading:false,
+    pickText:plrnPick,accent:'#b48cff',esc:s=>String(s==null?'':s).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])),
+    intro:'Premium\u2019s picks re-weighed against DraftKings\u2019 own price.'+(live?' \u25cb = lineup not confirmed yet.':'')});
+  return '<style>.plrn .small{font-size:.66rem;line-height:1.45}.plrn .muted{color:var(--mt)}</style><div class="plrn" style="margin:0 12px 11px;font-size:.74rem">'+html.replace('class="card"','style="background:var(--card,#141a24);border:1px solid #b48cff66;border-radius:13px;padding:12px 13px"')+'</div>';
+}
+function plrnWire(el){
+  el.querySelectorAll('.plrn .lrnhead').forEach(h=>h.addEventListener('click',()=>{const k=h.getAttribute('data-k');PLRN.open[k]=!PLRN.open[k];renderBetsView();}));
+}
+
 /* boot: set date only. NOTHING auto-loads. */
 (function(){
   $('dp').value=todayStr();
@@ -3454,6 +3618,8 @@ async function runLabPrem(){
         try{ report=await ensurePriorDaysGraded(todayStr(),m=>{window.__cronStatus='cron: '+String(m||'');},3); }
         finally{ storeResults=_sr; }
         await computeSuccessStats();
+        /* LEARNED PROPS: never allowed to fail the grading run. */
+        try{ await plrnPass(m=>console.log('[premium] '+m)); }catch(e){ console.log('[premium] learner skipped: '+(e&&e.message||e)); }
         /* VERIFY, don't trust: yesterday must be in the summary now, unless
            MLB simply had no games. A miss is a loud named failure. */
         const yd=addDays(todayStr(),-1);
