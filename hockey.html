@@ -794,9 +794,9 @@ async function regradeAll(onProg){
     if (onProg) onProg('Learning player props…');
     await new Promise(r => setTimeout(r, 0));
     const L = learnerPass();
-    if (L){ unitCount += L.units; clog('learner: ' + L.inst + ' priced lines · ' + L.units + ' walk-forward picks · factors: ' + L.feats.join(', ')); }
-    else clog('learner: not enough priced player lines stored yet');
-  } catch (e){ clog('learner skipped: ' + e.message); }
+    if (L){ unitCount += L.units; console.log('[icing] ' + 'learner: ' + L.inst + ' priced lines · ' + L.units + ' walk-forward picks · factors: ' + L.feats.join(', ')); }
+    else console.log('[icing] ' + 'learner: not enough priced player lines stored yet');
+  } catch (e){ console.log('[icing] ' + 'learner skipped: ' + e.message); }
   return { graded, unitCount, early };
 }
 function flatUnits(){
