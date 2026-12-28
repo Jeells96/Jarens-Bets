@@ -522,7 +522,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-29c';
+var BOARD_BUILD = '2026-12-29d';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -763,6 +763,8 @@ function rankMarkets(rows, k){
 /* The average DraftKings price a record was bet at, as a line (−165, +120). */
 function avgLineB(dec, n){ if (!n) return null; var d = dec / n; if (!(d > 1)) return null; var a = d >= 2 ? (d - 1) * 100 : -100 / (d - 1); return Math.round(a / 5) * 5; }
 function packTop(rows, t){
+  // "landed within ±N of our own number" is not a bet anyone can place
+  rows = rows.filter(function(r){ return !/\u00b1|±/.test(String(r.label || '')); });
   var markets = rankMarkets(rows, 3);
   return markets.length ? { markets: markets, t: normTime(t) } : null;
 }
@@ -782,8 +784,9 @@ function decodeGridline(docs){ // aggregate accuracy/{season}_W## docs
     if (data.updatedAt && +data.updatedAt > latest) latest = +data.updatedAt;
     var cats = data.cats || {};
     for (var k in cats){
+      if (!NFL_LABELS[k]) continue;   // real bet types only — older weeks still carry the retired "within ±10 yds" checks
       var c = cats[k] || {};
-      if (!agg[k]) agg[k] = { label: c.label || k, hit: 0, n: 0 };
+      if (!agg[k]) agg[k] = { label: NFL_LABELS[k], hit: 0, n: 0 };
       agg[k].hit += c.hit || 0; agg[k].n += c.n || 0;
     }
   }
