@@ -308,9 +308,10 @@ body{
 #notifovl .lgt{ font-size:13px; font-weight:600; color:var(--dim); }
 #notifovl .lgrow.new .lgt{ font-weight:800; color:var(--bone); }
 #notifovl .lgs{ font-size:11.5px; color:var(--dim2); margin-top:2px; white-space:pre-line; }
-#notifovl .lgx{ flex:0 0 auto; background:none; border:0; color:var(--dim2); font-size:15px; padding:0 2px; cursor:pointer; }
+#notifovl .lgx{ flex:0 0 auto; align-self:center; width:40px; height:40px; margin:-6px -6px -6px 0; display:flex; align-items:center; justify-content:center;
+  background:rgba(255,255,255,.06); border:1px solid var(--hair); border-radius:10px; color:var(--bone); font-size:15px; cursor:pointer; }
 #notifovl .lghead{ display:flex; justify-content:space-between; align-items:baseline; margin:12px 0 2px; }
-#notifovl .lghead button{ background:none; border:0; color:var(--dim); font-size:12px; font-weight:700; cursor:pointer; padding:0; }
+#notifovl .lghead button{ background:rgba(255,255,255,.06); border:1px solid var(--hair); border-radius:9px; color:var(--bone); font-size:12.5px; font-weight:800; cursor:pointer; padding:8px 12px; }
 #alertovl .agrp{ margin:14px 0 0; padding:12px 0 0; border-top:1px solid var(--hair); }
 #alertovl .agrp:first-of-type{ border-top:0; padding-top:0; }
 #alertovl .alab{ font-size:14px; font-weight:800; margin:0 0 6px; }
@@ -521,7 +522,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28r';
+var BOARD_BUILD = '2026-12-28s';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -5305,7 +5306,7 @@ document.addEventListener('DOMContentLoaded', boot);
     return l.join('\n');
   }
   async function openAlert(id){
-    markRead(id);
+    markRead(id); markCleared([id]);   // seen = done: it leaves the log and the badge
     if (typeof currentSite !== 'undefined' && currentSite) closeApp(true);
     var old = document.getElementById('alertovl'); if (old) old.remove();
     var ovl = document.createElement('div');
@@ -5427,6 +5428,14 @@ document.addEventListener('DOMContentLoaded', boot);
       var raw = await fsGetRaw(ADMIN, 'app_settings/notify_state');
       var st = raw && raw.fields ? fsFields(raw.fields) : {};
       var seen = {}; try { seen = JSON.parse(st.slSeen || '{}') || {}; } catch (e) {}
+      /* A lock is the same bet even when DraftKings moves its price or the
+         projection shifts: those parts of the text are not part of its id. */
+      var lockId = function(id){ return String(id).replace(/\s*\((?:DK|proj)\b[^)]*\)/g, '').replace(/\s+/g, ' ').trim(); };
+      var seen2 = {}; Object.keys(seen).forEach(function(k){ var n = lockId(k); if (!seen2[n] || seen2[n] < seen[k]) seen2[n] = seen[k]; }); seen = seen2;
+      /* Two runs at once (each grading run ends with this one) must not both
+         announce: nothing is sent until this run's save of what it announced
+         wins against the state it read. */
+      var stamp = raw && raw.updateTime ? raw.updateTime : null, sends = [];
       var res = {}; try { res = JSON.parse(st.results || '{}') || {}; } catch (e) {}
       var today = slTodayPT(), out = [];
       var dayMs = function(d){ return Date.parse(d + 'T12:00:00Z'); };
@@ -5456,7 +5465,7 @@ document.addEventListener('DOMContentLoaded', boot);
       var fresh = [], appsWith = {};
       lanes.forEach(function(a){
         a.locks.forEach(function(l){
-          var id = a.key + '|' + l.key + '|' + (l.gm || '') + '|' + (l.desc || '');
+          var id = lockId(a.key + '|' + l.key + '|' + (l.gm || '') + '|' + (l.desc || ''));
           if (!seen[id]){ seen[id] = today; fresh.push({ a: a, l: l }); appsWith[a.name] = (appsWith[a.name] || 0) + 1; }
         });
       });
@@ -5465,8 +5474,10 @@ document.addEventListener('DOMContentLoaded', boot);
         var groups = groupLocks(fresh.map(function(x){ return { a: x.a, l: x.l, row: String(x.l.desc || '').trim() + (x.l.gm ? ' \u00b7 ' + x.l.gm : '') }; }), many, 'superlocks');
         var sid = 'superlocks-' + Date.now();
         var stitle = fresh.length === 1 ? '\u26a1 New Super Lock \u00b7 ' + fresh[0].a.name : '\u26a1 ' + fresh.length + ' new Super Locks' + (many ? '' : ' \u00b7 ' + fresh[0].a.name);
-        await logAlert(sid, { kind: 'superlocks', title: stitle, sub: 'From bet types graded ' + SL_MIN_PCT + '%+ all-time (min ' + SL_MIN_N + ' graded).', groups: groups });
-        await queue({ kind: 'superlocks', tag: 'superlocks', url: 'index.html#alert/' + sid, title: stitle, body: summary(groups) });
+        (function(sid, stitle, groups){ sends.push(async function(){
+          await logAlert(sid, { kind: 'superlocks', title: stitle, sub: 'From bet types graded ' + SL_MIN_PCT + '%+ all-time (min ' + SL_MIN_N + ' graded).', groups: groups });
+          await queue({ kind: 'superlocks', tag: 'superlocks', url: 'index.html#alert/' + sid, title: stitle, body: summary(groups) });
+        }); })(sid, stitle, groups);
         out.push(fresh.length + ' new Super Lock(s)');
       }
 
@@ -5519,15 +5530,20 @@ document.addEventListener('DOMContentLoaded', boot);
             rgroups = ko.map(function(k){ var x = byK[k]; return { label: cap(x.l.cat) + ' \u00b7 ' + x.h + '/' + x.rows.length + ' hit', app: A.key, go: A.key + '/facts', rows: x.rows }; });
           }
           var rtitle = A.name + ' \u00b7 ' + nice + ' results';
-          await logAlert(rid, { kind: 'results', app: A.key, title: rtitle, sub: g.length ? 'Top picks (bet types ' + SL_MIN_PCT + '%+) and how each did.' : 'None of this day\u2019s picks were in a bet type graded ' + SL_MIN_PCT + '%+.', groups: rgroups });
-          await queue({ kind: 'results', app: A.key, tag: 'results-' + A.key, url: 'index.html#alert/' + rid, title: rtitle, body: body });
+          (function(rid, A, rtitle, rgroups, body, n){ sends.push(async function(){
+            await logAlert(rid, { kind: 'results', app: A.key, title: rtitle, sub: n ? 'Top picks (bet types ' + SL_MIN_PCT + '%+) and how each did.' : 'None of this day\u2019s picks were in a bet type graded ' + SL_MIN_PCT + '%+.', groups: rgroups });
+            await queue({ kind: 'results', app: A.key, tag: 'results-' + A.key, url: 'index.html#alert/' + rid, title: rtitle, body: body });
+          }); })(rid, A, rtitle, rgroups, body, g.length);
           out.push(A.name + ' ' + d + ' graded');
           break;
         }
       }
-      await fetch(DOCS + 'notify_state?key=' + ADMIN.k + '&updateMask.fieldPaths=slSeen&updateMask.fieldPaths=results&updateMask.fieldPaths=t', {
+      var saved = await fetch(DOCS + 'notify_state?key=' + ADMIN.k + '&updateMask.fieldPaths=slSeen&updateMask.fieldPaths=results&updateMask.fieldPaths=t' +
+        (stamp ? '&currentDocument.updateTime=' + encodeURIComponent(stamp) : '&currentDocument.exists=false'), {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fields: { slSeen: { stringValue: JSON.stringify(seen) }, results: { stringValue: JSON.stringify(res) }, t: { stringValue: new Date().toISOString() } } }) });
+      if (!saved.ok){ say('done \u2014 another run announced first (' + saved.status + '); nothing sent'); window.__cronDone = true; return; }
+      for (var si = 0; si < sends.length; si++) await sends[si]();
       say('done \u2014 ' + (out.length ? out.join('; ') : 'nothing new'));
     } catch (e){ say('ERROR \u2014 ' + (e && e.message || e)); }
     window.__cronDone = true;
