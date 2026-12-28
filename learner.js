@@ -138,17 +138,22 @@ const ENG = (function(){
 ENG.sectionHtml = function(o){
   const A = o.accent || '#b48cff', esc = o.esc || (s => String(s == null ? '' : s));
   const C = 'font-size:.76rem;font-weight:800;letter-spacing:.08em;color:' + A;
-  let h = '<div class="card" style="border-color:' + A + '66"><div style="' + C + '">LEARNED \u00b7 ' + esc(o.title) + '</div>';
-  const L = o.L;
+  const L = o.L, panelOpen = !!o.open.panel;
+  /* Collapsed by default: one line with both records; tap for the picks. */
+  const short = k => { const r = o.rec(k); return r ? '<b style="color:var(--text,#fff)">' + r.pct + '%</b>' + (r.px != null ? ' ' + ENG.lineTxt(r.px) : '') : '\u2014'; };
+  let h = '<div class="card" style="border-color:' + A + '44;padding-top:9px;padding-bottom:9px"><div class="lrnhead" data-k="panel" style="cursor:pointer;display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
+    '<span style="' + C + '">LEARNED PICKS <span class="muted" style="font-size:.66rem">' + (panelOpen ? '\u25b4' : '\u25be') + '</span></span>' +
+    (L && L.models ? '<span class="small muted">Safest ' + short('lrnSafe') + ' \u00b7 Value ' + short('lrnValue') + '</span>' : '') + '</div>';
+  if (!panelOpen) return h + '</div>';
   if (!L || !L.models || !Object.keys(L.models).length)
     return h + '<div class="small muted" style="margin-top:4px">' + (o.loadingModel ? 'Loading the learned model\u2026' : 'The learner trains in the nightly grading run \u2014 nothing learned yet.') + '</div></div>';
-  const used = Object.keys(L.models).map(k => '<b style="color:var(--text,#fff)">' + esc((o.kindWords || {})[k] || k) + '</b>: ' + L.models[k].feats.map(f => esc(o.words[f] || f)).join(', ')).join(' \u00b7 ');
-  h += '<div class="small muted" style="margin:2px 0 8px">' + (o.intro ? o.intro + ' ' : '') + 'Retrained every night from ' + L.inst + ' graded DraftKings lines (' + L.from + ' \u2192 ' + L.to + '). Factors each model trusts right now \u2014 ' + used + '. Records are walk-forward: every pick was made by a model that had not seen that game.</div>';
+  h += '<div style="height:8px"></div>';
   const rec = k => {
     const r = o.rec(k);
     if (!r) return '<span class="small muted">no graded picks at this line yet</span>';
-    const pr = r.per100 != null ? ' \u00b7 <b style="color:' + (r.per100 >= 0 ? 'var(--green,#39d98a)' : '#ff5d73') + '">' + (r.per100 >= 0 ? '+' : '\u2212') + '$' + Math.abs(r.per100).toFixed(0) + '</b> per $100 bet' : '';
-    return '<span class="small">hit <b>' + r.pct + '%</b> (' + r.hit + '/' + r.n + ')' + pr + '</span>';
+    // hit rate in green when the record made money at the prices it was bet at
+    const col = r.per100 == null ? 'inherit' : r.per100 >= 0 ? 'var(--green,#39d98a)' : '#ff5d73';
+    return '<span class="small">hit <b style="color:' + col + '">' + r.pct + '%</b> (' + r.hit + '/' + r.n + ')' + (r.px != null ? ' \u00b7 avg <b>' + ENG.lineTxt(r.px) + '</b>' : '') + '</span>';
   };
   const block = (kind, cat, title, what, grade) => {
     const th = o.th[kind], open = !!o.open[kind], rows = (o.lists[kind] || []).slice().sort((a, b) => grade(b) - grade(a));
@@ -177,6 +182,8 @@ ENG.sectionHtml = function(o){
   const F = L.factors || [];
   h += '<div class="lrnhead" data-k="why" style="cursor:pointer;margin-top:9px;font-weight:800;font-size:.76rem">What wins? ' + (o.open.why ? '\u25b4' : '\u25be') + '</div>';
   if (o.open.why){
+    const used = Object.keys(L.models).map(k => '<b style="color:var(--text,#fff)">' + esc((o.kindWords || {})[k] || k) + '</b>: ' + L.models[k].feats.map(f => esc(o.words[f] || f)).join(', ')).join(' \u00b7 ');
+    h += '<div class="small muted" style="margin:2px 0 6px">' + (o.intro ? o.intro + ' ' : '') + 'Retrained every night from ' + L.inst + ' graded DraftKings lines (' + L.from + ' \u2192 ' + L.to + '). Factors each model trusts right now \u2014 ' + used + '. Records are walk-forward: every pick was made by a model that had not seen that game.</div>';
     h += '<div class="small muted" style="margin:2px 0 4px">For every graded Safest pick: how often it won when each factor was high (top third) vs low (bottom third). \u2713 = a model uses it now; the rest did not improve predictions on held-out games.</div>' +
       F.map(r => { const d = r.hi - r.lo;
         return '<div style="display:flex;gap:8px;font-size:.72rem;border-top:1px solid rgba(255,255,255,.06);padding:4px 0"><span style="min-width:14px" title="' + esc((r.usedBy || []).map(k => (o.kindWords || {})[k] || k).join(', ')) + '">' + (r.used ? '\u2713' : '') + '</span><span style="flex:1">' + esc(r.word) + '</span>' +
@@ -194,6 +201,15 @@ ENG.units = function(pk, desc){
   return out;
 };
 ENG.fmtPx = a => a > 0 ? '+' + a : String(a);
+/* The average price of a set of bets, as a betting line (average payout in
+   decimal odds, turned back into American): what the record was bet at. */
+ENG.avgLine = function(dec, n){
+  if (!n) return null;
+  const d = dec / n; if (!(d > 1)) return null;
+  const a = d >= 2 ? (d - 1) * 100 : -100 / (d - 1);
+  return Math.round(a / 5) * 5;
+};
+ENG.lineTxt = a => a == null ? '' : (a > 0 ? '+' + a : '\u2212' + Math.abs(a));
 /* Pre-game DraftKings number for an ESPN prop item (see The Key): a prop last
    updated after tip-off, or a milestone whose rung moved since open, reads its
    opening line and price. */

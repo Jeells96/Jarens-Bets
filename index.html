@@ -147,6 +147,53 @@ body{
   text-transform:uppercase; color:#0b0f14; background:var(--bulb);
   border-radius:999px; padding:4px 8px; }
 
+
+/* ---------- compact home: every sport on one phone screen ----------
+   Two columns of small cards (logo, the app's best market, Enter); the
+   full top-3 and the taglines live inside each app. */
+.wordmark{ margin-top:12px; font-size:clamp(30px,9vw,46px); }
+.wordmark .thin{ display:none; }
+.statusline{ margin-top:8px; font-size:10.5px; }
+.rule{ margin:12px 0 12px; }
+.doors{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0 0 10px; }
+.doors > button{ margin:0 !important; }
+.doors #planbtn{ font-size:12px !important; padding:8px 6px !important; }
+.doors .vpill.sl{ padding:7px 0 !important; }
+.doors .vpill.sl .sl-t{ font-size:12px; }
+.doors .vpill.sl .sl-s{ font-size:7.5px; letter-spacing:.02em; }
+#cards{ display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:start; }
+#cards > .card:last-child:nth-child(odd){ grid-column:1 / -1; }
+.card{ margin-bottom:0; border-radius:14px; }
+.logohead{ height:58px; padding:7px 10px; }
+.sporttag{ top:5px; right:6px; font-size:8px; padding:2px 5px; letter-spacing:.12em; }
+.freebadge{ top:5px; left:6px; font-size:8px; padding:3px 6px; }
+.cardbody{ padding:8px 9px 9px; }
+.tagline, .subcap, #sb-free{ display:none; }
+.sb{ padding:7px 8px 6px; border-radius:9px; }
+.sb .lab{ font-size:8px; letter-spacing:.14em; }
+.sb > .lab:first-child{ display:none; }
+.top3{ margin:0; }
+.t3row:not(.lead){ display:none; }
+.t3row{ grid-template-columns:1fr auto; gap:6px; padding:2px 0; }
+.t3row .rk, .t3row .nn{ display:none; }
+.t3row .mk{ font-size:12px; }
+.t3row .avgpx{ display:block; font:600 9.5px/1.2 ui-monospace,Menlo,monospace; color:var(--dim2); margin-top:2px; overflow:hidden; text-overflow:ellipsis; }
+.t3row.lead .pc{ font-size:18px; }
+.readout{ min-height:24px; margin-top:2px; }
+.shimmer{ width:70px; height:20px; }
+.statemsg{ font-size:11px; }
+.cta{ margin-top:7px; padding:9px 10px; font-size:12.5px; border-radius:9px; white-space:nowrap; overflow:hidden; }
+.cta > span:first-child{ overflow:hidden; text-overflow:ellipsis; }
+.cta .arrow{ font-size:15px; }
+.cta2{ margin-top:7px; padding:9px 8px; font-size:12.5px; gap:5px; }
+.cardbody:has(.cta2){ display:grid; grid-template-columns:1fr 1fr; gap:0 6px; }
+.cardbody:has(.cta2) > .sb{ grid-column:1 / -1; }
+.cardbody:has(.cta2) .btnbadge{ display:none; }
+.cardbody:has(.cta2) .arrow{ display:none; }
+.cardbody:has(.cta2) .cta{ justify-content:center; padding-left:4px; padding-right:4px; }
+#cards > .card:last-child:nth-child(odd) .logohead{ height:46px; }
+.btnbadge{ font-size:8px; padding:3px 5px; }
+
 /* ---------- add-to-home-screen ---------- */
 #a2hs-btn{ display:flex; width:100%; align-items:center; gap:13px; margin:18px 0 4px; cursor:pointer;
   background:linear-gradient(135deg,rgba(127,217,154,.14),rgba(127,217,154,.05));
@@ -359,11 +406,13 @@ body{
 
   <div class="rule"></div>
 
+  <div class="doors">
   <button id="planbtn" style="width:100%;margin:0 0 12px;background:#7fd99a;border:0;border-radius:10px;color:#08130b;font:inherit;font-size:13.5px;letter-spacing:.04em;font-weight:800;padding:12px;cursor:pointer;box-shadow:0 3px 14px rgba(127,217,154,.4)">&#9733; My Plan &amp; Upgrades</button>
 
   <!-- The Board itself needs no tab — Super Locks opens as its own full view
        with a back button, so this is a single full-width premium door. -->
   <button class="vpill sl" id="vSuper" style="display:block;width:100%;padding:11px 0;border-radius:10px;cursor:pointer;margin:0 0 12px">&#9889; Super Locks</button>
+  </div>
 
   <main id="cards"><!-- cards injected --></main>
   <section id="superlocks" class="hidden" style="display:none"></section>
@@ -437,7 +486,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28k';
+var BOARD_BUILD = '2026-12-28m';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -672,9 +721,11 @@ function rankMarkets(rows, k){
   var rest = real.filter(function(r){ return r.n < MIN_N; })
     .sort(function(a, b){ return (b.n - a.n) || ((b.hit / b.n) - (a.hit / a.n)); });
   return eligible.concat(rest).slice(0, k).map(function(r){
-    return { label: r.label, pct: Math.round(100 * r.hit / r.n), n: r.n, hit: r.hit, miss: r.n - r.hit };
+    return { label: r.label, pct: Math.round(100 * r.hit / r.n), n: r.n, hit: r.hit, miss: r.n - r.hit, px: r.px != null ? r.px : null };
   });
 }
+/* The average DraftKings price a record was bet at, as a line (−165, +120). */
+function avgLineB(dec, n){ if (!n) return null; var d = dec / n; if (!(d > 1)) return null; var a = d >= 2 ? (d - 1) * 100 : -100 / (d - 1); return Math.round(a / 5) * 5; }
 function packTop(rows, t){
   var markets = rankMarkets(rows, 3);
   return markets.length ? { markets: markets, t: normTime(t) } : null;
@@ -684,7 +735,7 @@ function packTop(rows, t){
 function decodeHardwood(raw){ // { all:{hit,n}, top:[{label,pct,n}], t }
   if (!raw || !Array.isArray(raw.top)) return null;
   var rows = raw.top.filter(function(x){ return x && x.n != null && x.pct != null; })
-    .map(function(x){ return { label: x.label || 'Top market', hit: Math.round(x.pct / 100 * x.n), n: x.n }; });
+    .map(function(x){ return { label: x.label || 'Top market', hit: Math.round(x.pct / 100 * x.n), n: x.n, px: x.px }; });
   return packTop(rows, raw.t);
 }
 function decodeGridline(docs){ // aggregate accuracy/{season}_W## docs
@@ -711,12 +762,14 @@ function decodeFable(raw){ // { days:{date:{hits:{h,n},hr:{h,n},kP:{w,l,p},...}}
     for (var m in FABLE_LABELS){
       var o = d[m];
       if (!o) continue;
-      if (!acc[m]) acc[m] = { hit: 0, n: 0 };
+      if (!acc[m]) acc[m] = { hit: 0, n: 0, d: 0, dn: 0 };
+      if (o.d != null){ acc[m].d += o.d; acc[m].dn += o.dn || 0; }   // real DraftKings prices graded
       if (o.h != null && o.n != null){ acc[m].hit += o.h; acc[m].n += o.n; }          // hits / hr
       else if (o.w != null){ acc[m].hit += o.w; acc[m].n += (o.w + (o.l || 0)); }      // k / bb (pushes excluded)
     }
   }
-  var rows = Object.keys(acc).map(function(m){ return { label: FABLE_LABELS[m], hit: acc[m].hit, n: acc[m].n }; });
+  var rows = Object.keys(acc).map(function(m){ var a = acc[m];
+    return { label: FABLE_LABELS[m], hit: a.hit, n: a.n, px: a.dn && a.dn >= 0.9 * a.n ? avgLineB(a.d, a.dn) : null }; });
   return packTop(rows, raw.updatedAt || null);
 }
 
@@ -761,7 +814,7 @@ function cardShell(s){
     '<div class="subcap">' + esc(s.secondary.caption) + '</div>' +
     '<a class="cta cta2" href="' + esc(bust(s.secondary.url)) + '" data-app="' + esc(s.secondary.key) + '" target="_blank" rel="noopener">' +
       '<span class="btnbadge">' + esc(s.secondary.badge) + '</span>' +
-      '<span>' + esc(s.secondary.label) + '</span><span class="arrow">&rarr;</span></a>'
+      '<span>' + esc(String(s.secondary.label).replace(/\s*Version$/i, '')) + '</span><span class="arrow">&rarr;</span></a>'
   ) : '';
   return '' +
   '<section class="card" style="--lane:' + s.lane + '">' +
@@ -775,7 +828,7 @@ function cardShell(s){
         '<div class="lab">Most accurate markets</div>' +
         '<div class="readout"><div class="shimmer"></div></div></div>' +
       '<a class="cta" href="' + esc(bust(s.url)) + '" data-app="' + s.key + '" target="_blank" rel="noopener">' +
-        '<span>' + esc(s.cta || ('Enter ' + s.name)) + '</span><span class="arrow">&rarr;</span></a>' +
+        '<span>' + (s.secondary ? 'Premium' : 'Enter') + '</span><span class="arrow">&rarr;</span></a>' +
       secondary +
     '</div>' +
   '</section>';
@@ -805,7 +858,7 @@ function fillResult(s, result){
     var rows = mk.map(function(m, i){
       return '<li class="t3row' + (i === 0 ? ' lead' : '') + '">' +
         '<span class="rk">' + (i + 1) + '</span>' +
-        '<span class="mk">' + esc(m.label) + '</span>' +
+        '<span class="mk">' + esc(m.label) + (m.px != null ? '<span class="avgpx" title="average DraftKings line these bets were graded at">avg ' + (m.px > 0 ? '+' + m.px : '\u2212' + Math.abs(m.px)) + '</span>' : '') + '</span>' +
         '<span class="pc"><span class="num" data-v="' + m.pct + '">0</span>%</span>' +
         '<span class="nn" title="' + m.hit + ' of ' + m.n + ' right · ' + m.miss + ' wrong">' + m.hit + '/' + m.n + '</span></li>';
     }).join('');
@@ -816,8 +869,7 @@ function fillResult(s, result){
       var ageTxt = ageDays < 1 ? Math.max(1, Math.round(ageMs / 3600000)) + 'h ago' : Math.round(ageDays) + 'd ago';
       var staleAfter = s.key === 'nfl' ? 8 : 2.5; // weekly league vs daily leagues
       var stale = ageDays > staleAfter;
-      freshLine = '<div class="lab" style="margin-top:7px;' + (stale ? 'color:#ffb454' : '') + '">' +
-        (stale ? '\u26a0 record last graded ' + ageTxt : 'graded ' + ageTxt) + '</div>';
+      freshLine = stale ? '<div class="lab" style="margin-top:4px;color:#ffb454" title="record last graded ' + ageTxt + '">\u26a0 graded ' + ageTxt + '</div>' : '';
     }
     sb.innerHTML =
       '<div class="lab">Most accurate markets <span style="opacity:.6;font-weight:600">· % · right/total</span></div>' +

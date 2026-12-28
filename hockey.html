@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=1"></script>
+<script src="./learner.js?v=2"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -670,12 +670,16 @@ function hitTol(key){
   const v = +ht[key];
   return isFinite(v) && ht[key] !== '' && ht[key] != null && v > 0 ? Math.min(10, v) : TOL_DEFAULTS[key];
 }
-function unitsFromRecord(rec, proj){
+/* DraftKings' price for a yes/over bet at 0.5 from stored lines (no fetch). */
+function pxOver05(S){ if (!S) return null; const ls = ENG.lineSet(S), x = ls[0.5]; return x && x.oP != null ? +x.oP : null; }
+function unitsFromRecord(rec, proj, L){
   const units = [];
+  const G = L && L.game, PX = (L && L.px) || {};
   const gm = rec.away.ab + '@' + rec.home.ab;
   if (rec.home.g == null || rec.away.g == null) return units;
   const actW = rec.home.g > rec.away.g ? rec.home.ab : rec.away.ab;
   units.push({ cat: 'winner', metric: proj.winMetric, hit: actW === proj.winAb, game: gm,
+    px: G && G.mlHome != null && G.mlAway != null ? (proj.winAb === rec.home.ab ? G.mlHome : G.mlAway) : undefined,
     desc: 'Winner ' + proj.winAb + ' ' + proj.winMetric + '% → ' + actW });
   const aTot = rec.home.g + rec.away.g;
   units.push({ cat: 'total', metric: proj.winMetric, adelta: Math.abs(aTot - proj.total), game: gm,
@@ -690,9 +694,10 @@ function unitsFromRecord(rec, proj){
   for (const pr of proj.props){
     const pl = byPid[pr.pid];
     if (!pl) continue; // scratched — nothing to grade
-    units.push({ cat: 'goal', metric: pr.goalConf, hit: pl[3] >= 1, game: gm,
+    const pxG = PX[pr.pid] ? pxOver05(PX[pr.pid].g) : null, pxP = PX[pr.pid] ? pxOver05(PX[pr.pid].pt) : null;
+    units.push({ cat: 'goal', metric: pr.goalConf, hit: pl[3] >= 1, game: gm, px: pxG != null ? pxG : undefined,
       desc: pr.name + ' anytime goal ' + pr.goalConf + '% → ' + pl[3] + 'G' });
-    units.push({ cat: 'point', metric: pr.pointConf, hit: (pl[3] + pl[4]) >= 1, game: gm,
+    units.push({ cat: 'point', metric: pr.pointConf, hit: (pl[3] + pl[4]) >= 1, game: gm, px: pxP != null ? pxP : undefined,
       desc: pr.name + ' 1+ point ' + pr.pointConf + '% → ' + (pl[3] + pl[4]) + 'P' });
   }
   return units;
@@ -712,7 +717,7 @@ function dkUnitsFromRecord(rec, proj, snap){
     const pickHome = proj.winAb === rec.home.ab;
     const dkP = imp(pickHome ? e.mlHome : e.mlAway);
     if ((proj.winMetric / 100) > dkP + 0.03){
-      units.push({ cat: 'dkML', metric: proj.winMetric, hit: proj.winAb === actW, game: gm,
+      units.push({ cat: 'dkML', metric: proj.winMetric, hit: proj.winAb === actW, game: gm, px: pickHome ? e.mlHome : e.mlAway,
         desc: 'ML value ' + proj.winAb + ' (' + proj.winMetric + '% vs DK ' + Math.round(dkP * 100) + '%) → ' + actW });
     }
   }
@@ -779,7 +784,7 @@ async function regradeAll(onProg){
     for (const rec of recs){
       const proj = projectGame(rec, ctx);
       if (!proj){ early++; continue; }
-      units.push.apply(units, unitsFromRecord(rec, proj));
+      units.push.apply(units, unitsFromRecord(rec, proj, lines[String(rec.id)]));
       // the worker's bought snapshot first; ESPN's closing DraftKings line otherwise
       const gmK = rec.away.ab + '@' + rec.home.ab;
       const gl = lines[String(rec.id)] && lines[String(rec.id)].game;
@@ -948,8 +953,10 @@ async function loadCatRecords(){
 function catRate(k){
   const c = CAT_RECORDS && CAT_RECORDS[k];
   if (!c || !c.n) return null;
-  return { pct: Math.round(100 * c.hit / c.n), hit: c.hit, n: c.n };
+  return { pct: Math.round(100 * c.hit / c.n), hit: c.hit, n: c.n, per100: c.per100, px: c.px };
 }
+/* " · avg −165": the average DraftKings price the record was bet at (stored lines only). */
+function avgLineHtml(r){ return r && r.px != null ? ' · avg <b style="color:' + (r.per100 >= 0 ? 'var(--green,#39d98a)' : 'var(--text,#e8edf4)') + '">' + ENG.lineTxt(r.px) + '</b>' : ''; }
 function catStripHtml(){
   if (!CAT_RECORDS) return '';
   const chips = [];
@@ -1196,7 +1203,7 @@ function renderBets(){
       '<div class="hbhead" data-k="' + k + '" style="cursor:pointer">' +
         '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
           '<div style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d">' + meta.tag + ' <span class="dim" style="font-weight:600;font-size:.66rem">' + (open ? '▴' : '▾') + '</span></div>' +
-          (rate ? '<span class="small dim">this bet type has hit <b style="color:var(--text,#e8edf4)">' + rate.pct + '%</b> of the time (' + rate.hit + '/' + rate.n + ')</span>' : '') + '</div>' +
+          (rate ? '<span class="small dim">this bet type has hit <b style="color:var(--text,#e8edf4)">' + rate.pct + '%</b> of the time (' + rate.hit + '/' + rate.n + ')' + avgLineHtml(rate) + '</span>' : '') + '</div>' +
         '<div class="small dim" style="margin:2px 0 5px">Bet = ' + meta.what + ' · bet line: confidence <b style="color:var(--text,#e8edf4)">' + th2 + '+</b></div>' +
       '</div>';
     if (!open){
@@ -1648,8 +1655,12 @@ async function runCronGrade(){
     const catsOut = {};
     for (const k in CAT_META){ const c = agg[k]; if (c && c.n) catsOut[k] = { hit: c.hit, n: c.n, label: c.label }; }
     // profit per $100 where every graded pick carries DraftKings' price (learned props)
-    (function(){ const pr = {}; for (const u of flatUnits()){ if (u.px == null || !catsOut[u.cat] || !unitQualifies(u)) continue; const q = pr[u.cat] = pr[u.cat] || { s: 0, n: 0 }; q.n++; q.s += u.hit ? ENG.pay(u.px) : -1; }
-      for (const k in pr) if (pr[k].n === catsOut[k].n) catsOut[k].per100 = Math.round(1000 * pr[k].s / pr[k].n) / 10; })();
+    (function(){ const pr = {}; for (const u of flatUnits()){ if (u.px == null || !catsOut[u.cat] || !unitQualifies(u)) continue; const q = pr[u.cat] = pr[u.cat] || { s: 0, n: 0, d: 0 }; q.n++; q.s += u.hit ? ENG.pay(u.px) : -1; q.d += 1 + ENG.pay(u.px); }
+      for (const k in pr){
+        if (pr[k].n < 0.9 * catsOut[k].n) continue;   // too many unpriced picks to say what the record paid
+        catsOut[k].per100 = Math.round(1000 * pr[k].s / pr[k].n) / 10; catsOut[k].px = ENG.avgLine(pr[k].d, pr[k].n); catsOut[k].pn = pr[k].n;
+      }
+      entries.forEach(function(e){ for (const k in catsOut) if (catsOut[k].label === e.label && catsOut[k].px != null) e.px = catsOut[k].px; }); })();
     const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut };
     await fbWrite(FB_NS, 'allTime', summary); // awaited — the verify below must see THIS write
     // verify-don't-trust: read the summary back before claiming success

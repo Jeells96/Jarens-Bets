@@ -17,7 +17,7 @@
 <title>Diamond IQ Premium v3.3</title>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
-<script src="./learner.js?v=1"></script>
+<script src="./learner.js?v=2"></script>
 <style>
 :root{
   --bg:#0B0E14; --card:#131824; --card2:#1A2130; --bdr:#232B3D;
@@ -2143,7 +2143,7 @@ function dayTallies(rows,mk,res,dbgDate,quiet){
     const pickedHome=r.pick===r.team;
     const won=homeWon===pickedHome;
     if(won)t.gm.w++;else t.gm.l++;
-    if(r.mlPrice!=null){t.gm.u=(t.gm.u||0)+unitsWon(r.mlPrice,won);t.gm.un=(t.gm.un||0)+1;}
+    if(r.mlPrice!=null){t.gm.u=(t.gm.u||0)+unitsWon(r.mlPrice,won);t.gm.un=(t.gm.un||0)+1;t.gm.d=(t.gm.d||0)+1+unitsWon(r.mlPrice,true);t.gm.dn=(t.gm.dn||0)+1;}
   });
   (rows||[]).forEach(r=>{
     if(!r.verified||r.gradeFlag||r.prob==null||calGrade('hits',(r.prob||0)*100)<CONFIG.lock*100)return;
@@ -2177,10 +2177,11 @@ function dayTallies(rows,mk,res,dbgDate,quiet){
         t[m].u=(t[m].u||0)+unitsWon(pr==null?-110:pr,gr==='W');
         t[m].un=(t[m].un||0)+1;
         if(pr==null)t[m].est=(t[m].est||0)+1;
+        else{t[m].d=(t[m].d||0)+1+unitsWon(pr,true);t[m].dn=(t[m].dn||0)+1;}
       }
     });
   });
-  for(const m in t){if(t[m].u!=null)t[m].u=Math.round(t[m].u*100)/100;}
+  for(const m in t){if(t[m].u!=null)t[m].u=Math.round(t[m].u*100)/100;if(t[m].d!=null)t[m].d=Math.round(t[m].d*1000)/1000;}
   if(!quiet)toast(`Tallies ${dbgDate||''}: hits ${t.hits.h}/${t.hits.n} · lock thr ${Math.round(CONFIG.lock*100)}%`, t.hits.n?null:'warn');
   return t;
 }
@@ -2834,7 +2835,7 @@ function renderBetsView(){
       <div class="pbhead" data-mk="${m}" style="cursor:pointer">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
           <div style="font-size:.72rem;font-weight:800;letter-spacing:.08em;color:var(--rd,#ff5d5d)">${meta.tag} <span style="color:var(--mt2);font-weight:600;font-size:.62rem">${open?'▴':'▾'}</span></div>
-          ${r?`<span style="font-size:.62rem;color:var(--mt)">this bet type has hit <b style="color:var(--tx)">${r.pct}%</b> of the time (${r.h}/${r.n})${r.un?` · <b style="color:${r.u>=0?'var(--gn,#39d98a)':'var(--cold,#ff7a7a)'}">${r.u>=0?'+':''}${r.u}u</b> over ${r.un} priced bets`:''}</span>`:''}
+          ${r?`<span style="font-size:.62rem;color:var(--mt)">this bet type has hit <b style="color:var(--tx)">${r.pct}%</b> of the time (${r.h}/${r.n})${r.px!=null?` · avg <b style="color:${r.u>=0?'var(--gn,#39d98a)':'var(--tx)'}">${lineTxtA(r.px)}</b>`:''}</span>`:''}
         </div>
         <div style="font-size:.64rem;color:var(--mt2);margin:2px 0 5px">Bet = ${meta.what} · bet line: ${lineWord}</div>
       </div>`;
@@ -2904,7 +2905,7 @@ function wirePbNav(el){
    the same number — and they move the moment a threshold changes. */
 window.__AT=null;
 try{window.__AT=JSON.parse(localStorage.getItem('fablehits_at')||'null');}catch(e){}
-function atSig(){return JSON.stringify(['lock','hrLock','gmLock','kbLock','bbbLock','kEdge','bbEdge','tbEdge','gtEdge','phEdge','grEdge'].map(k=>CONFIG[k]));}
+function atSig(){return 'px1'+JSON.stringify(['lock','hrLock','gmLock','kbLock','bbbLock','kEdge','bbEdge','tbEdge','gtEdge','phEdge','grEdge'].map(k=>CONFIG[k]));}
 function atTalliesFor(D){
   const mk=D.mk||{},fm={...mk};
   [['kP','kEdge'],['bbP','bbEdge'],['tb','tbEdge'],['gmT','gtEdge'],['phA','phEdge'],['gmR','grEdge']].forEach(([m,k])=>{
@@ -2923,7 +2924,7 @@ async function pbRecalcAll(force){
     const snap=await withTO(FBH.db.collection('fable_hits').get(),45000);
     const today=todayStr(),cutoff=addDays(today,-14);
     const cats={},cats14={};
-    const addTo=(tgt,m,o)=>{const g=tgt[m]||(tgt[m]={h:0,n:0});if(o.h!=null){g.h+=o.h;g.n+=o.n;}else{g.h+=o.w||0;g.n+=(o.w||0)+(o.l||0);}if(o.u!=null){g.u=Math.round(((g.u||0)+o.u)*100)/100;g.un=(g.un||0)+(o.un||0);g.est=(g.est||0)+(o.est||0);}};
+    const addTo=(tgt,m,o)=>{const g=tgt[m]||(tgt[m]={h:0,n:0});if(o.h!=null){g.h+=o.h;g.n+=o.n;}else{g.h+=o.w||0;g.n+=(o.w||0)+(o.l||0);}if(o.u!=null){g.u=Math.round(((g.u||0)+o.u)*100)/100;g.un=(g.un||0)+(o.un||0);g.est=(g.est||0)+(o.est||0);}if(o.d!=null){g.d=(g.d||0)+o.d;g.dn=(g.dn||0)+(o.dn||0);}};
     snap.forEach(doc=>{
       const d=doc.id;
       if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>=today)return;
@@ -2945,16 +2946,20 @@ async function pbRecalcAll(force){
 // on every bet-type tab so the success rate is never more than a glance away.
 function mkAllTime(m){
   const at=window.__AT;
-  if(at&&at.cats&&at.cats[m]&&at.cats[m].n){const o=at.cats[m];return{h:o.h,n:o.n,pct:Math.round(100*o.h/o.n),u:o.u,un:o.un,est:o.est};}
-  const s=statsCache();const days=s?.daysMap||{};let h=0,n=0,u=0,un=0,est=0;
+  if(at&&at.cats&&at.cats[m]&&at.cats[m].n){const o=at.cats[m];return{h:o.h,n:o.n,pct:Math.round(100*o.h/o.n),u:o.u,un:o.un,est:o.est,px:o.dn>=0.9*o.n?avgLineA(o.d,o.dn):null};}
+  const s=statsCache();const days=s?.daysMap||{};let h=0,n=0,u=0,un=0,est=0,dd=0,dn=0;
   Object.keys(days).forEach(d=>{
     const o=days[d]?.[m];if(!o)return;
     if(o.h!=null&&o.n!=null){h+=o.h;n+=o.n;}
     else if(o.w!=null){h+=o.w;n+=o.w+(o.l||0);}
     if(o.u!=null){u+=o.u;un+=o.un||0;est+=o.est||0;}
+    if(o.d!=null){dd+=o.d;dn+=o.dn||0;}
   });
-  return n?{h,n,pct:Math.round(100*h/n),u:un?Math.round(u*100)/100:null,un,est}:null;
+  return n?{h,n,pct:Math.round(100*h/n),u:un?Math.round(u*100)/100:null,un,est,px:dn>=0.9*n?avgLineA(dd,dn):null}:null;
 }
+/* The average DraftKings price a record was bet at, as a line (−165, +120). */
+function avgLineA(dec,n){if(!n)return null;const d=dec/n;if(!(d>1))return null;const a=d>=2?(d-1)*100:-100/(d-1);return Math.round(a/5)*5;}
+function lineTxtA(a){return a==null?'':(a>0?'+'+a:'\u2212'+Math.abs(a));}
 function rateChip(m){
   const r=mkAllTime(m);
   if(!r)return `<span class="chip">all-time record: none yet</span>`;
@@ -3536,8 +3541,8 @@ async function plrnLoad(){
 function plrnRec(cat){
   const G=(PLRN.doc&&PLRN.doc.gradedArr)||[],k=cat==='lrnSafe'?'s':'v',th=cat==='lrnSafe'?PLRN_TH.safe:PLRN_TH.value;
   const s=G.filter(g=>g[1]===k&&g[2]>=th);if(!s.length)return null;
-  const h=s.filter(g=>g[3]).length,pr=s.reduce((a,g)=>a+(g[3]?ENG.pay(g[4]):-1),0);
-  return {pct:Math.round(100*h/s.length),hit:h,n:s.length,per100:100*pr/s.length};
+  const h=s.filter(g=>g[3]).length,pr=s.reduce((a,g)=>a+(g[3]?ENG.pay(g[4]):-1),0),dec=s.reduce((a,g)=>a+1+ENG.pay(g[4]),0);
+  return {pct:Math.round(100*h/s.length),hit:h,n:s.length,per100:100*pr/s.length,px:ENG.avgLine(dec,s.length)};
 }
 function plrnHtml(dShown){
   if(typeof ENG==='undefined')return '';

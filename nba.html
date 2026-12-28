@@ -528,8 +528,12 @@ async function loadCatRecords(){
 function catRate(k){
   const c = CAT_RECORDS && ((CAT_RECORDS.cats && CAT_RECORDS.cats[k]) || CAT_RECORDS[k]);
   if (!c || !c.n) return null;
-  return { pct: Math.round(100 * c.hit / c.n), hit: c.hit, n: c.n, per100: c.per100 };
+  return { pct: Math.round(100 * c.hit / c.n), hit: c.hit, n: c.n, per100: c.per100, px: c.px };
 }
+/* The average DraftKings price a record was bet at, as a line (−165, +120). */
+function avgLine(dec, n){ if (!n) return null; const d = dec / n; if (!(d > 1)) return null; const a = d >= 2 ? (d - 1) * 100 : -100 / (d - 1); return Math.round(a / 5) * 5; }
+function lineTxt(a){ return a == null ? '' : (a > 0 ? '+' + a : '\u2212' + Math.abs(a)); }
+function avgLineHtml(r){ return r && r.px != null ? ' \u00b7 avg <b style="color:' + (r.per100 >= 0 ? 'var(--green,#39d98a)' : 'var(--text,#fff)') + '">' + lineTxt(r.px) + '</b>' : ''; }
 function rateBadge(k){
   const r = catRate(k);
   if (!r) return '';
@@ -1937,7 +1941,7 @@ function dkUnitsFromRecord(rec, proj, snap){
     const pickHome = proj.winAb === rec.home.ab;
     const dkP = imp(pickHome ? e.mlHome : e.mlAway);
     if ((proj.winMetric / 100) > dkP + 0.03){ // only bet where WE see value vs the book
-      units.push({ cat: 'dkML', metric: proj.winMetric, hit: proj.winAb === actW, game: gm,
+      units.push({ cat: 'dkML', metric: proj.winMetric, hit: proj.winAb === actW, game: gm, px: +(pickHome ? e.mlHome : e.mlAway),
         desc: 'ML value ' + proj.winAb + ' (' + proj.winMetric + '% vs DK ' + Math.round(dkP * 100) + '%) \u2192 ' + actW });
     }
   }
@@ -2332,7 +2336,9 @@ function dkPropUnits(rec, proj, lines){
     if (!lean) continue;
     const act = actualFor(rec, p.pid, p.stat);
     if (act == null || act === L) continue;        // sat out, or a push
-    units.push({ cat: DKP_CAT[p.stat], metric: lean.conf, hit: lean.side === 'OVER' ? act > L : act < L, game: gm,
+    // DraftKings' own price for the side we took, when the stored line carries it
+    const PXs = lines[p.pid].px && lines[p.pid].px[p.stat], pxv = PXs && +PXs.line === +L ? (lean.side === 'OVER' ? PXs.o : PXs.u) : null;
+    units.push({ cat: DKP_CAT[p.stat], metric: lean.conf, hit: lean.side === 'OVER' ? act > L : act < L, game: gm, px: pxv != null && isFinite(+pxv) ? +pxv : undefined,
       desc: p.name + ' ' + lean.side + ' ' + L + ' ' + DKP_WORD[p.stat] + ' (proj ' + p.proj + ') \u2192 ' + act });
   }
   return units;
@@ -2477,6 +2483,9 @@ async function regradeAll(){
         }
         units.push.apply(units, dkUnitsFromRecord(rec, proj, snapUse));
         units.push.apply(units, dkPropUnits(rec, proj, propLines[String(rec.id)]));
+        // the winner pick's own moneyline, when the stored lines have it
+        { const e = snapUse && snapUse.games && snapUse.games[gmK], w = u.find(function(x){ return x.cat === 'winner'; });
+          if (w && e && e.mlHome != null && e.mlAway != null) w.px = +(proj.winAb === rec.home.ab ? e.mlHome : e.mlAway); }
         if (snapUse && snapUse.games){
           const e = snapUse.games[rec.away.ab + '@' + rec.home.ab];
           if (e && e.favAb && rec.home.pts != null && rec.away.pts != null){
@@ -2539,9 +2548,15 @@ function saveGateSummary(){
   // Priced picks also carry what they paid: profit per $100 at the bet line.
   for (const u of flatUnits()){
     if (u.px == null || !cats[u.cat] || !unitQualifies(u)) continue;
-    const c = cats[u.cat]; c.pn = (c.pn || 0) + 1; c.won = (c.won || 0) + (u.hit ? LRN.pay(u.px) : -1);
+    const c = cats[u.cat]; c.pn = (c.pn || 0) + 1; c.won = (c.won || 0) + (u.hit ? LRN.pay(u.px) : -1); c.dec = (c.dec || 0) + 1 + LRN.pay(u.px);
   }
-  for (const k in cats) if (cats[k].pn) cats[k].per100 = Math.round(1000 * cats[k].won / cats[k].pn) / 10;
+  for (const k in cats){
+    const c = cats[k]; if (!c.pn) continue;
+    // only say what a record paid when (nearly) every graded pick carries its price
+    if (c.pn >= 0.9 * c.n){ c.per100 = Math.round(1000 * c.won / c.pn) / 10; c.px = avgLine(c.dec, c.pn); }
+    delete c.dec;
+  }
+  top.forEach(function(e){ for (const k in cats) if (agg[k] && agg[k].label === e.label && cats[k].px != null) e.px = cats[k].px; });
   const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats };
   try { localStorage.setItem('hiq_gate', JSON.stringify(summary)); } catch (e) {}
   if (fbReady()){ fbWrite(FB_NS, 'allTime', summary).catch(function(){}); }
@@ -3027,15 +3042,20 @@ const NB = { open: {}, why: null, loading: false, tried: {}, mybOpen: false, lrn
 function lrnSectionHtml(ds){
   const L = state.learner, today = todayPT();
   const C = 'font-size:.76rem;font-weight:800;letter-spacing:.08em;color:#b48cff';
-  let h = '<div class="card" style="border-color:rgba(180,140,255,.4)"><div style="' + C + '">LEARNED \u00b7 PLAYER PROPS</div>';
+  /* Collapsed by default: one line with both records; tap for tonight's picks. */
+  const short = function(k){ const r = catRate(k); return r ? '<b style="color:var(--text,#fff)">' + r.pct + '%</b>' + (r.px != null ? ' ' + lineTxt(r.px) : '') : '\u2014'; };
+  let h = '<div class="card" style="border-color:rgba(180,140,255,.3);padding-top:9px;padding-bottom:9px"><div class="lrnhead" data-k="panel" style="cursor:pointer;display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
+    '<span style="' + C + '">LEARNED PICKS <span class="muted" style="font-size:.66rem">' + (NB.lrn.panel ? '\u25b4' : '\u25be') + '</span></span>' +
+    (L && L.models ? '<span class="small muted">Safest ' + short('lrnSafe') + ' \u00b7 Value ' + short('lrnValue') + '</span>' : '') + '</div>';
+  if (!NB.lrn.panel) return h + '</div>';
   if (!L || !L.models){ return h + '<div class="small muted" style="margin-top:4px">' + (state.lrnLoading ? 'Loading the learned model\u2026' : 'The learner trains in the nightly grading run \u2014 nothing learned yet.') + '</div></div>'; }
   const used = Object.keys(L.models).map(function(st){ return '<b style="color:var(--text,#fff)">' + LRN.WD[st] + '</b>: ' + L.models[st].feats.map(function(f){ return esc(LRN.WORDS[f] || f); }).join(', '); }).join(' \u00b7 ');
-  h += '<div class="small muted" style="margin:2px 0 8px">Points, rebounds, assists, threes, steals and blocks against DraftKings\u2019 pre-game lines. Retrained every night from ' + L.inst + ' graded lines (' + L.from + ' \u2192 ' + L.to + '), one model per stat. Factors each one trusts right now \u2014 ' + used + '. Records below are walk-forward: every pick was made by a model that had not seen that game.</div>';
+  h += '<div style="height:8px"></div>';
   const rec = function(k){
     const r = catRate(k);
     if (!r) return '<span class="small muted">no graded picks at this line yet</span>';
-    const pr = r.per100 != null ? ' \u00b7 <b style="color:' + (r.per100 >= 0 ? 'var(--green,#39d98a)' : '#ff5d73') + '">' + (r.per100 >= 0 ? '+' : '\u2212') + '$' + Math.abs(r.per100).toFixed(0) + '</b> per $100 bet' : '';
-    return '<span class="small">hit <b>' + r.pct + '%</b> (' + r.hit + '/' + r.n + ')' + pr + '</span>';
+    const col = r.per100 == null ? 'inherit' : r.per100 >= 0 ? 'var(--green,#39d98a)' : '#ff5d73';
+    return '<span class="small">hit <b style="color:' + col + '">' + r.pct + '%</b> (' + r.hit + '/' + r.n + ')' + (r.px != null ? ' \u00b7 avg <b>' + lineTxt(r.px) + '</b>' : '') + '</span>';
   };
   const lists = { safe: [], value: [] };
   const live = state.slate && state.slate.date === ds && ds >= today;
@@ -3077,6 +3097,7 @@ function lrnSectionHtml(ds){
   const F = L.factors || [];
   h += '<div class="lrnhead" data-k="why" style="cursor:pointer;margin-top:9px;font-weight:800;font-size:.76rem">What wins? ' + (NB.lrn.why ? '\u25b4' : '\u25be') + '</div>';
   if (NB.lrn.why){
+    h += '<div class="small muted" style="margin:2px 0 6px">Points, rebounds, assists, threes, steals and blocks against DraftKings\u2019 pre-game lines. Retrained every night from ' + L.inst + ' graded lines (' + L.from + ' \u2192 ' + L.to + '), one model per stat. Factors each one trusts right now \u2014 ' + used + '. Records are walk-forward: every pick was made by a model that had not seen that game.</div>';
     h += '<div class="small muted" style="margin:2px 0 4px">For every graded Safest pick: how often it won when each factor was high (top third) vs low (bottom third). \u2713 = at least one stat\u2019s model uses it now (tap and hold for which); the rest did not improve predictions on held-out games.</div>' +
       F.map(function(r){ const d = r.hi - r.lo;
         return '<div style="display:flex;gap:8px;font-size:.72rem;border-top:1px solid rgba(255,255,255,.06);padding:4px 0"><span style="min-width:14px" title="' + (r.usedBy || []).map(function(st){ return LRN.WD[st]; }).join(', ') + '">' + (r.used ? '\u2713' : '') + '</span><span style="flex:1">' + esc(r.word) + '</span>' +
@@ -3341,7 +3362,7 @@ function renderBets(){
       '<div class="nbhead" data-k="' + k + '" style="cursor:pointer">' +
         '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
           '<div style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d">' + meta.tag + ' <span class="muted" style="font-weight:600;font-size:.66rem">' + (open ? '▴' : '▾') + '</span></div>' +
-          (rate ? '<span class="small muted">this bet type has hit <b style="color:var(--text,#fff)">' + rate.pct + '%</b> of the time (' + rate.hit + '/' + rate.n + ')</span>' : '') + '</div>' +
+          (rate ? '<span class="small muted">this bet type has hit <b style="color:var(--text,#fff)">' + rate.pct + '%</b> of the time (' + rate.hit + '/' + rate.n + ')' + avgLineHtml(rate) + '</span>' : '') + '</div>' +
         '<div class="small muted" style="margin:2px 0 5px">Bet = ' + meta.what + ' · bet line: confidence <b style="color:var(--text,#fff)">' + th + '+</b></div>' +
       '</div>';
     if (!open){
