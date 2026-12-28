@@ -1709,7 +1709,7 @@ async function runCronGrade(){
             if (sc >= lockTh('lrnSafe')) tlocks.push({ cat: 'lrnSafe', gm: c.r.gm, desc: c.r.name + ' — ' + nlrnPick(c) + ' (DK ' + ENG.fmtPx(c.price) + ')', metric: sc }); }
         }
       } catch (e){ clog('learned locks skipped: ' + e.message); }
-      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks });
+      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: lockTh('lrnSafe') });  // Super Locks judges props at this same bar
       clog('published ' + tlocks.length + ' lock(s) to nhl/today for the Board');
     /* CHAMPION vs CHALLENGER: with Lab weights applied, also grade the DEFAULT
        model on everything since they were applied (admin-only, Model Lab tab). */

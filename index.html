@@ -521,7 +521,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28q';
+var BOARD_BUILD = '2026-12-28r';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -4138,7 +4138,8 @@ function slPct(o){ // rate engines emit {h,n} or {w,l}
 /* Player props' bar, as the apps set it: the loosest chance cutoff whose graded
    record still reaches SL_MIN_PCT over 30+ picks; the fallback until one does. */
 function slPropsTh(pool, fallback){ var s = solveTarget(pool, SL_MIN_PCT, 30); return s.best ? s.best.t : fallback; }
-function slWithPropsTh(th, units){
+function slWithPropsTh(th, units, published){
+  if (published != null) return Object.assign({}, th, { lrnSafe: +published });   // the bar the app's grading run used
   if (!units) return th;
   if (units._pth === undefined){
     var pool = []; units.forEach(function(u){ if (u && u.cat === 'lrnSafe' && u.metric != null && u.hit != null) pool.push({ m: u.metric, h: !!u.hit }); });
@@ -4377,6 +4378,8 @@ async function slUnitsLane(cfgs, opts){
       td = f;
     }
   }
+  // judge player props at the bar the app published with tonight's locks
+  if (td && td.lrnTh != null) qual = slQualified(opts.rates(data.units, td.lrnTh));
   var locks = [];
   // Weekly sports (NFL, NASCAR) publish one slate for the WHOLE week — accept
   // a doc up to maxAgeDays old; daily sports still require today's date.
@@ -4407,13 +4410,13 @@ function slLanes(cfgs){
   return Promise.all([
     slPremiumLane(cfgs),
     slUnitsLane(cfgs, { cacheKey: 'nba', coll: 'nba_accuracy', todayDoc: 'nba/today', name: 'The Key', key: 'nba',
-      rates: function(u){ nbaTh = slWithPropsTh(cfgs.nbaTh, u); return nbaRates(u, nbaTh, cfgs.nbaTol); },
+      rates: function(u, pth){ nbaTh = slWithPropsTh(cfgs.nbaTh, u, pth); return nbaRates(u, nbaTh, cfgs.nbaTol); },
       qualifies: function(u){ var TH = NBA_TH_MAP; return TH[u.cat] && u.metric != null && u.metric >= (nbaTh[TH[u.cat]] || 0); },
       hitOf: function(u){ return !!u.hit; },
       labels: NBA_LABELS,
       season: 'NBA runs Oct–Jun' }),
     slUnitsLane(cfgs, { cacheKey: 'ice', coll: 'nhl_accuracy', todayDoc: 'nhl/today', name: 'Icing', key: 'hockey',
-      rates: function(u){ iceTh = slWithPropsTh(cfgs.iceTh, u); return iceRates(u, iceTh, cfgs.iceTol); },
+      rates: function(u, pth){ iceTh = slWithPropsTh(cfgs.iceTh, u, pth); return iceRates(u, iceTh, cfgs.iceTol); },
       qualifies: function(u){ var TH = ICE_TH_MAP; return TH[u.cat] && u.metric != null && u.metric >= (iceTh[TH[u.cat]] || 0); },
       hitOf: function(u){ return !!u.hit; },
       labels: ICE_LABELS,

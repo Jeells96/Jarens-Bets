@@ -1841,7 +1841,7 @@ async function runCronGrade(){
         } catch (e){ clog('learned picks warn: ' + e.message); }
         await sleep(60);
       }
-      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks });
+      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: lockTh('lrnSafe') });  // Super Locks judges props at this same bar
       clog('published ' + tlocks.length + ' lock(s) to nba/today for the Board');
     } catch (e){ clog('today-locks publish warn: ' + (e && e.message || e)); }
     /* CHAMPION vs CHALLENGER: with Lab weights applied, also grade the DEFAULT
