@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
+<script src="./learner.js?v=3"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -468,8 +469,8 @@ const CAT_META = {
   dkBlk:     { label: 'vs DK \u00b7 Player blocks O/U',   th: 'dkprops', short: 'DK Blk' },
   // Self-learning player props: metric = learned chance (safest) or
   // points of learned chance above what DraftKings' price needs (value).
-  lrnSafe:   { label: 'Learned \u00b7 Safest player props', th: 'lrnSafe', short: 'Lrn Safe' },
-  lrnValue:  { label: 'Learned \u00b7 Value player props',  th: 'lrnValue', short: 'Lrn Value' }
+  lrnSafe:   { label: 'Player props \u00b7 most likely', th: 'lrnSafe', short: 'Props likely' },
+  lrnValue:  { label: 'Player props \u00b7 bigger payout',  th: 'lrnValue', short: 'Props payout' }
 };
 /** Bet types: every category except the retired ±T projection checks. */
 function betCats(){ return Object.keys(CAT_META).filter(function(k){ return !CAT_META[k].hide; }); }
@@ -3041,25 +3042,9 @@ const NB = { open: {}, why: null, loading: false, tried: {}, mybOpen: false, lrn
    its walk-forward record and what it paid, plus what the learner found. */
 function lrnSectionHtml(ds){
   const L = state.learner, today = todayPT();
-  const C = 'font-size:.76rem;font-weight:800;letter-spacing:.08em;color:#b48cff';
-  /* Collapsed by default: one line with both records; tap for tonight's picks. */
-  const short = function(k){ const r = catRate(k); return r ? '<b style="color:var(--text,#fff)">' + r.pct + '%</b>' + (r.px != null ? ' ' + lineTxt(r.px) : '') : '\u2014'; };
-  let h = '<div class="card" style="border-color:rgba(180,140,255,.3);padding-top:9px;padding-bottom:9px"><div class="lrnhead" data-k="panel" style="cursor:pointer;display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
-    '<span style="' + C + '">LEARNED PICKS <span class="muted" style="font-size:.66rem">' + (NB.lrn.panel ? '\u25b4' : '\u25be') + '</span></span>' +
-    (L && L.models ? '<span class="small muted">Safest ' + short('lrnSafe') + ' \u00b7 Value ' + short('lrnValue') + '</span>' : '') + '</div>';
-  if (!NB.lrn.panel) return h + '</div>';
-  if (!L || !L.models){ return h + '<div class="small muted" style="margin-top:4px">' + (state.lrnLoading ? 'Loading the learned model\u2026' : 'The learner trains in the nightly grading run \u2014 nothing learned yet.') + '</div></div>'; }
-  const used = Object.keys(L.models).map(function(st){ return '<b style="color:var(--text,#fff)">' + LRN.WD[st] + '</b>: ' + L.models[st].feats.map(function(f){ return esc(LRN.WORDS[f] || f); }).join(', '); }).join(' \u00b7 ');
-  h += '<div style="height:8px"></div>';
-  const rec = function(k){
-    const r = catRate(k);
-    if (!r) return '<span class="small muted">no graded picks at this line yet</span>';
-    const col = r.per100 == null ? 'inherit' : r.per100 >= 0 ? 'var(--green,#39d98a)' : '#ff5d73';
-    return '<span class="small">hit <b style="color:' + col + '">' + r.pct + '%</b> (' + r.hit + '/' + r.n + ')' + (r.px != null ? ' \u00b7 avg <b>' + lineTxt(r.px) + '</b>' : '') + '</span>';
-  };
   const lists = { safe: [], value: [] };
-  const live = state.slate && state.slate.date === ds && ds >= today;
-  if (live){
+  const live = !!(state.slate && state.slate.date === ds && ds >= today);
+  if (live && NB.lrn.panel){
     for (const g of state.slate.games){
       if (g.completed) continue;
       const lines = dkLinesFor(g);
@@ -3067,43 +3052,11 @@ function lrnSectionHtml(ds){
       for (const b of learnedFor(g, lines, ds)){ if (b.safe) lists.safe.push(b.safe); if (b.value) lists.value.push(b.value); }
     }
   }
-  lists.safe.sort(function(a, b){ return b.ch - a.ch; });
-  lists.value.sort(function(a, b){ return b.edge - a.edge; });
-  const block = function(kind, key, title, what, grade){
-    const th = lockTh(key), open = !!NB.lrn[kind];
-    const rows = lists[kind], above = rows.filter(function(c){ return grade(c) >= th; });
-    const show = open ? rows.slice(0, 25) : above;
-    let b = '<div style="flex:1;min-width:240px;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px 10px">' +
-      '<div class="lrnhead" data-k="' + kind + '" style="cursor:pointer"><div style="font-weight:800;font-size:.8rem">' + title + ' <span class="muted" style="font-size:.66rem">' + (open ? '\u25b4' : '\u25be') + '</span></div>' +
-      '<div class="small muted" style="margin:1px 0 4px">' + what + ' \u00b7 bet line <b style="color:var(--text,#fff)">' + th + '+</b></div>' + rec(key) + '</div>';
-    if (!live) b += '<div class="small muted" style="padding-top:6px">Picks are made before tip-off \u2014 past days count in the record above.</div>';
-    else if (!rows.length) b += '<div class="small muted" style="padding-top:6px">' + (state.dkpView && state.dkpView.loading ? 'Loading DraftKings lines\u2026' : 'No priced player-prop lines posted yet.') + '</div>';
-    else {
-      if (!show.length) b += '<div class="small muted" style="padding-top:6px">Nothing clears the bet line tonight \u2014 tap to see the closest.</div>';
-      let drawn = false;
-      b += show.map(function(c){
-        const q = grade(c) >= th; let pre = '';
-        if (!q && !drawn && open){ drawn = true; pre = '<div style="border-top:2px dashed #b48cff;margin:6px 0 2px"></div>'; }
-        return pre + '<div style="display:flex;gap:8px;align-items:baseline;border-top:1px solid rgba(255,255,255,.06);padding:5px 0;font-size:.74rem' + (q ? '' : ';opacity:.5') + '">' +
-          '<b style="color:#b48cff;min-width:30px">' + grade(c) + '</b><span style="flex:1">' + esc(c.r.name) + ' \u2014 <b>' + (c.over ? 'OVER' : 'UNDER') + '</b> ' + c.r.line + ' ' + LRN.WD[c.r.stat] +
-          '<span class="muted"> \u00b7 ' + esc(c.r.gm) + ' \u00b7 DK ' + (c.price > 0 ? '+' : '') + c.price + ' \u00b7 learned ' + Math.round(100 * c.ch) + '% vs needs ' + Math.round(100 * c.be) + '%</span></span></div>';
-      }).join('');
-    }
-    return b + '</div>';
-  };
-  h += '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-    block('safe', 'lrnSafe', 'Safest', 'highest learned chance; grade = that chance', function(c){ return Math.round(100 * c.ch); }) +
-    block('value', 'lrnValue', 'Value', 'learned chance beats DK\u2019s price; grade = points above it', function(c){ return Math.round(100 * c.edge); }) + '</div>';
-  const F = L.factors || [];
-  h += '<div class="lrnhead" data-k="why" style="cursor:pointer;margin-top:9px;font-weight:800;font-size:.76rem">What wins? ' + (NB.lrn.why ? '\u25b4' : '\u25be') + '</div>';
-  if (NB.lrn.why){
-    h += '<div class="small muted" style="margin:2px 0 6px">Points, rebounds, assists, threes, steals and blocks against DraftKings\u2019 pre-game lines. Retrained every night from ' + L.inst + ' graded lines (' + L.from + ' \u2192 ' + L.to + '), one model per stat. Factors each one trusts right now \u2014 ' + used + '. Records are walk-forward: every pick was made by a model that had not seen that game.</div>';
-    h += '<div class="small muted" style="margin:2px 0 4px">For every graded Safest pick: how often it won when each factor was high (top third) vs low (bottom third). \u2713 = at least one stat\u2019s model uses it now (tap and hold for which); the rest did not improve predictions on held-out games.</div>' +
-      F.map(function(r){ const d = r.hi - r.lo;
-        return '<div style="display:flex;gap:8px;font-size:.72rem;border-top:1px solid rgba(255,255,255,.06);padding:4px 0"><span style="min-width:14px" title="' + (r.usedBy || []).map(function(st){ return LRN.WD[st]; }).join(', ') + '">' + (r.used ? '\u2713' : '') + '</span><span style="flex:1">' + esc(r.word) + '</span>' +
-          '<span style="white-space:nowrap"><b>' + r.hi + '%</b> high vs ' + r.lo + '% low <span style="color:' + (Math.abs(d) >= 8 ? '#b48cff' : 'var(--muted)') + '">(' + (d >= 0 ? '+' : '') + d + ')</span></span></div>'; }).join('');
-  }
-  return h + '</div>';
+  return ENG.sectionHtml({ L: L && L.models ? L : null, loadingModel: state.lrnLoading, lists: lists, rec: catRate,
+    th: { safe: lockTh('lrnSafe'), value: lockTh('lrnValue') }, open: NB.lrn, live: live,
+    loading: !!(state.dkpView && state.dkpView.loading),
+    pickText: function(c){ return (c.over ? 'OVER ' : 'UNDER ') + c.r.line + ' ' + LRN.WD[c.r.stat]; },
+    accent: '#b48cff', esc: esc });
 }
 /* ═══ MY BETS — personal slip (device-local; grades sync from the same marks
    the Bets page already computes). ═══ */
@@ -3596,8 +3549,8 @@ function renderSettings(){
       thRow('winner', 'Winner') +
       thRow('dk', 'vs DK game lines (ML value · total · spread)') +
       thRow('dkprops', 'Player props & team points vs DK (chance of the over/under side)') +
-      thRow('lrnSafe', 'Learned \u00b7 Safest player props (learned chance of the side)') +
-      thRow('lrnValue', 'Learned \u00b7 Value player props (points of chance above what DK\u2019s price needs)') +
+      thRow('lrnSafe', 'Player props \u00b7 most likely (chance of the side)') +
+      thRow('lrnValue', 'Player props \u00b7 bigger payout (chance above what DK\u2019s price needs)') +
       '<div class="small muted" style="margin-top:6px">Raising these means fewer, stronger locks \u2014 the honest lever toward the 85% target. Any change re-grades every stored unit instantly.</div></div>' +
 
     '<div class="card"><h2>Projection tolerances (Model Lab only)</h2><div class="small muted" style="margin-bottom:4px">How close a projection must land to count as accurate when the Lab tunes the model. These are not bets and no record shown to members uses them.</div>' +

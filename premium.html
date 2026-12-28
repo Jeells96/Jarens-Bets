@@ -17,7 +17,7 @@
 <title>Diamond IQ Premium v3.3</title>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
-<script src="./learner.js?v=2"></script>
+<script src="./learner.js?v=3"></script>
 <style>
 :root{
   --bg:#0B0E14; --card:#131824; --card2:#1A2130; --bdr:#232B3D;
@@ -3547,7 +3547,7 @@ function plrnRec(cat){
 function plrnHtml(dShown){
   if(typeof ENG==='undefined')return '';
   const D=PLRN.doc,live=!!(D&&D.today&&D.today.date===dShown&&dShown===todayStr());
-  const wrap=c=>({r:{name:c.n+(c.unconf?' \u25cb':''),gm:c.gm,kind:c.k,line:c.line},over:c.over,ch:c.ch,be:c.be,edge:c.edge,price:c.price});
+  const wrap=c=>({r:{name:c.n,gm:c.gm,kind:c.k,line:c.line},over:c.over,ch:c.ch,be:c.be,edge:c.edge,price:c.price});
   const html=ENG.sectionHtml({L:D,title:'PLAYER PROPS',words:PLRN_WORDS,kindWords:PLRN_KIND_WORDS,loadingModel:PLRN.loading,
     lists:{safe:live?D.today.safe.map(wrap):[],value:live?D.today.value.map(wrap):[]},rec:plrnRec,th:PLRN_TH,open:PLRN.open,live,loading:false,
     pickText:plrnPick,accent:'#b48cff',esc:s=>String(s==null?'':s).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])),

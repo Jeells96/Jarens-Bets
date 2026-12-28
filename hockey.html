@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=2"></script>
+<script src="./learner.js?v=3"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -109,8 +109,8 @@ const CAT_META = {
   dkTotal:{ label: 'vs DK · Total O/U',   th: 'dk',     short: 'DK Tot' },
   dkPuck: { label: 'vs DK · Puck Line',   th: 'dk',     short: 'DK Puck' },
   dkP1:   { label: 'vs DK · 1st period O/U', th: 'dkou', short: 'DK P1' },
-  lrnSafe:  { label: 'Learned · Safest player props', th: 'lrnSafe', short: 'Lrn Safe' },
-  lrnValue: { label: 'Learned · Value player props', th: 'lrnValue', short: 'Lrn Value' }
+  lrnSafe:  { label: 'Player props · most likely', th: 'lrnSafe', short: 'Props likely' },
+  lrnValue: { label: 'Player props · bigger payout', th: 'lrnValue', short: 'Props payout' }
 };
 function betCats(){ return Object.keys(CAT_META).filter(function(k){ return !CAT_META[k].hide; }); }
 /* Chances against a real line, from the model's expected goals (Poisson).

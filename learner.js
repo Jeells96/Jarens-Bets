@@ -135,59 +135,45 @@ const ENG = (function(){
    plus "What wins?". o = { L (learner doc), title, words, lists:{safe,value},
    rec(cat) -> {pct,hit,n,per100}|null, th:{safe,value}, open:{}, live,
    loading, pickText(c), accent, esc } */
+ENG.isOwner = function(){
+  try { const m = JSON.parse(localStorage.getItem('board_member_v3') || 'null'); const n = String((m && m.name) || '').trim().toLowerCase(); return n === 'admin' || n === 'jaren eells'; } catch (e){ return false; }
+};
+/* PLAYER PROPS: one line closed; open = two tabs (Most likely / Bigger payout),
+   each a plain list — the bet, DraftKings' line, the chance. No explanations:
+   the numbers say it. */
 ENG.sectionHtml = function(o){
   const A = o.accent || '#b48cff', esc = o.esc || (s => String(s == null ? '' : s));
-  const C = 'font-size:.76rem;font-weight:800;letter-spacing:.08em;color:' + A;
-  const L = o.L, panelOpen = !!o.open.panel;
-  /* Collapsed by default: one line with both records; tap for the picks. */
-  const short = k => { const r = o.rec(k); return r ? '<b style="color:var(--text,#fff)">' + r.pct + '%</b>' + (r.px != null ? ' ' + ENG.lineTxt(r.px) : '') : '\u2014'; };
+  const L = o.L, panelOpen = !!o.open.panel, tab = o.open.value ? 'value' : 'safe';
+  const recTxt = k => { const r = o.rec(k); return r ? '<b style="color:' + (r.per100 != null && r.per100 >= 0 ? 'var(--green,#39d98a)' : 'var(--text,#fff)') + '">' + r.pct + '%</b>' + (r.px != null ? ' <span class="muted">' + ENG.lineTxt(r.px) + '</span>' : '') : '<span class="muted">\u2014</span>'; };
   let h = '<div class="card" style="border-color:' + A + '44;padding-top:9px;padding-bottom:9px"><div class="lrnhead" data-k="panel" style="cursor:pointer;display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
-    '<span style="' + C + '">LEARNED PICKS <span class="muted" style="font-size:.66rem">' + (panelOpen ? '\u25b4' : '\u25be') + '</span></span>' +
-    (L && L.models ? '<span class="small muted">Safest ' + short('lrnSafe') + ' \u00b7 Value ' + short('lrnValue') + '</span>' : '') + '</div>';
+    '<span style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:' + A + '">PLAYER PROPS <span class="muted" style="font-size:.66rem">' + (panelOpen ? '\u25b4' : '\u25be') + '</span></span>' +
+    (L && L.models ? '<span style="font-size:.8rem">' + recTxt('lrnSafe') + '</span>' : '') + '</div>';
   if (!panelOpen) return h + '</div>';
-  if (!L || !L.models || !Object.keys(L.models).length)
-    return h + '<div class="small muted" style="margin-top:4px">' + (o.loadingModel ? 'Loading the learned model\u2026' : 'The learner trains in the nightly grading run \u2014 nothing learned yet.') + '</div></div>';
-  h += '<div style="height:8px"></div>';
-  const rec = k => {
-    const r = o.rec(k);
-    if (!r) return '<span class="small muted">no graded picks at this line yet</span>';
-    // hit rate in green when the record made money at the prices it was bet at
-    const col = r.per100 == null ? 'inherit' : r.per100 >= 0 ? 'var(--green,#39d98a)' : '#ff5d73';
-    return '<span class="small">hit <b style="color:' + col + '">' + r.pct + '%</b> (' + r.hit + '/' + r.n + ')' + (r.px != null ? ' \u00b7 avg <b>' + ENG.lineTxt(r.px) + '</b>' : '') + '</span>';
+  if (!L || !L.models || !Object.keys(L.models).length) return h + '<div class="small muted" style="margin-top:6px">' + (o.loadingModel ? 'Loading\u2026' : 'Coming soon') + '</div></div>';
+  const tabBtn = (k, cat, name) => {
+    const on = tab === k;
+    return '<div' + (on ? '' : ' class="lrnhead" data-k="value"') + ' style="flex:1;cursor:pointer;text-align:center;padding:7px 4px;border-radius:9px;border:1px solid ' + (on ? A : 'rgba(255,255,255,.12)') + ';' + (on ? 'background:' + A + '22' : 'opacity:.7') + '">' +
+      '<div style="font-weight:800;font-size:.8rem">' + name + '</div><div style="font-size:.74rem;margin-top:2px">' + recTxt(cat) + '</div></div>';
   };
-  const block = (kind, cat, title, what, grade) => {
-    const th = o.th[kind], open = !!o.open[kind], rows = (o.lists[kind] || []).slice().sort((a, b) => grade(b) - grade(a));
-    const above = rows.filter(c => grade(c) >= th), show = open ? rows.slice(0, 25) : above;
-    let b = '<div style="flex:1;min-width:240px;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px 10px">' +
-      '<div class="lrnhead" data-k="' + kind + '" style="cursor:pointer"><div style="font-weight:800;font-size:.8rem">' + title + ' <span class="muted" style="font-size:.66rem">' + (open ? '\u25b4' : '\u25be') + '</span></div>' +
-      '<div class="small muted" style="margin:1px 0 4px">' + what + ' \u00b7 bet line <b style="color:var(--text,#fff)">' + th + '+</b></div>' + rec(cat) + '</div>';
-    if (!o.live) b += '<div class="small muted" style="padding-top:6px">Picks are made before the game \u2014 past games count in the record above.</div>';
-    else if (!rows.length) b += '<div class="small muted" style="padding-top:6px">' + (o.loading ? 'Loading DraftKings lines\u2026' : 'No priced lines posted yet.') + '</div>';
-    else {
-      if (!show.length) b += '<div class="small muted" style="padding-top:6px">Nothing clears the bet line \u2014 tap to see the closest.</div>';
-      let drawn = false;
-      b += show.map(c => {
-        const q = grade(c) >= th; let pre = '';
-        if (!q && !drawn && open){ drawn = true; pre = '<div style="border-top:2px dashed ' + A + ';margin:6px 0 2px"></div>'; }
-        return pre + '<div style="display:flex;gap:8px;align-items:baseline;border-top:1px solid rgba(255,255,255,.06);padding:5px 0;font-size:.74rem' + (q ? '' : ';opacity:.5') + '">' +
-          '<b style="color:' + A + ';min-width:30px">' + grade(c) + '</b><span style="flex:1">' + esc(c.r.name) + ' \u2014 <b>' + esc(o.pickText(c)) + '</b>' +
-          '<span class="muted"> \u00b7 ' + esc(c.r.gm) + ' \u00b7 DK ' + (c.price > 0 ? '+' : '') + c.price + ' \u00b7 learned ' + Math.round(100 * c.ch) + '% vs needs ' + Math.round(100 * c.be) + '%</span></span></div>';
-      }).join('');
-    }
-    return b + '</div>';
-  };
-  h += '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-    block('safe', 'lrnSafe', 'Safest', 'highest learned chance; grade = that chance', c => Math.round(100 * c.ch)) +
-    block('value', 'lrnValue', 'Value', 'learned chance beats DK\u2019s price; grade = points above it', c => Math.round(100 * c.edge)) + '</div>';
-  const F = L.factors || [];
-  h += '<div class="lrnhead" data-k="why" style="cursor:pointer;margin-top:9px;font-weight:800;font-size:.76rem">What wins? ' + (o.open.why ? '\u25b4' : '\u25be') + '</div>';
-  if (o.open.why){
-    const used = Object.keys(L.models).map(k => '<b style="color:var(--text,#fff)">' + esc((o.kindWords || {})[k] || k) + '</b>: ' + L.models[k].feats.map(f => esc(o.words[f] || f)).join(', ')).join(' \u00b7 ');
-    h += '<div class="small muted" style="margin:2px 0 6px">' + (o.intro ? o.intro + ' ' : '') + 'Retrained every night from ' + L.inst + ' graded DraftKings lines (' + L.from + ' \u2192 ' + L.to + '). Factors each model trusts right now \u2014 ' + used + '. Records are walk-forward: every pick was made by a model that had not seen that game.</div>';
-    h += '<div class="small muted" style="margin:2px 0 4px">For every graded Safest pick: how often it won when each factor was high (top third) vs low (bottom third). \u2713 = a model uses it now; the rest did not improve predictions on held-out games.</div>' +
-      F.map(r => { const d = r.hi - r.lo;
-        return '<div style="display:flex;gap:8px;font-size:.72rem;border-top:1px solid rgba(255,255,255,.06);padding:4px 0"><span style="min-width:14px" title="' + esc((r.usedBy || []).map(k => (o.kindWords || {})[k] || k).join(', ')) + '">' + (r.used ? '\u2713' : '') + '</span><span style="flex:1">' + esc(r.word) + '</span>' +
-          '<span style="white-space:nowrap"><b>' + r.hi + '%</b> high vs ' + r.lo + '% low <span style="color:' + (Math.abs(d) >= 8 ? A : 'var(--muted)') + '">(' + (d >= 0 ? '+' : '') + d + ')</span></span></div>'; }).join('');
+  h += '<div style="display:flex;gap:8px;margin:9px 0 6px">' + tabBtn('safe', 'lrnSafe', 'Most likely') + tabBtn('value', 'lrnValue', 'Bigger payout') + '</div>';
+  const grade = tab === 'safe' ? (c => Math.round(100 * c.ch)) : (c => Math.round(100 * c.edge));
+  const rows = (o.lists[tab] || []).filter(c => grade(c) >= o.th[tab]).sort((a, b) => tab === 'safe' ? b.ch - a.ch : b.edge - a.edge).slice(0, 20);
+  if (!o.live) h += '<div class="small muted" style="padding:6px 0 2px;text-align:center">No games today</div>';
+  else if (!rows.length) h += '<div class="small muted" style="padding:6px 0 2px;text-align:center">' + (o.loading ? 'Loading\u2026' : 'Nothing today') + '</div>';
+  else {
+    h += '<div style="display:flex;gap:8px;font-size:.62rem;letter-spacing:.06em;color:var(--muted,#8b96a5);padding:2px 0"><span style="flex:1"></span><span style="min-width:44px;text-align:right">DK</span><span style="min-width:38px;text-align:right">CHANCE</span></div>' +
+      rows.map(c => '<div style="display:flex;gap:8px;align-items:baseline;border-top:1px solid rgba(255,255,255,.07);padding:6px 0;font-size:.78rem">' +
+        '<span style="flex:1;line-height:1.3"><b>' + esc(c.r.name) + '</b> ' + esc(o.pickText(c)) + '</span>' +
+        '<span style="min-width:44px;text-align:right;font-variant-numeric:tabular-nums">' + ENG.lineTxt(c.price) + '</span>' +
+        '<b style="min-width:38px;text-align:right;color:' + A + '">' + Math.round(100 * c.ch) + '%</b></div>').join('');
+  }
+  // the owner's look under the hood
+  if (ENG.isOwner() && (L.factors || []).length){
+    const F = L.factors;
+    h += '<div class="lrnhead" data-k="why" style="cursor:pointer;margin-top:9px;font-size:.7rem;color:var(--muted,#8b96a5)">Owner \u00b7 factors ' + (o.open.why ? '\u25b4' : '\u25be') + '</div>';
+    if (o.open.why) h += F.map(r => { const d = r.hi - r.lo;
+      return '<div style="display:flex;gap:8px;font-size:.7rem;border-top:1px solid rgba(255,255,255,.06);padding:3px 0"><span style="min-width:12px">' + (r.used ? '\u2713' : '') + '</span><span style="flex:1">' + esc(r.word) + '</span>' +
+        '<span style="white-space:nowrap">' + r.hi + '% vs ' + r.lo + '% <span style="color:' + (Math.abs(d) >= 8 ? A : 'var(--muted)') + '">(' + (d >= 0 ? '+' : '') + d + ')</span></span></div>'; }).join('');
   }
   return h + '</div>';
 };
