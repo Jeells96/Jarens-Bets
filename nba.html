@@ -440,20 +440,33 @@ function saveSettings(){
    current slate, the full-season scan and history instantly, no refetch. */
 const CAT_META = {
   winner:    { label: 'Winner',              th: 'winner', short: 'Winner' },
-  total:     { label: 'Game Total \u00b1T',  th: 'lines',  short: 'Total' },
-  teamPts:   { label: 'Team Points \u00b1T', th: 'lines',  short: 'Team pts' },
-  playerPts: { label: 'Player Points \u00b1T',   th: 'props', short: 'Points' },
-  playerReb: { label: 'Player Rebounds \u00b1T', th: 'props', short: 'Rebounds' },
-  playerAst: { label: 'Player Assists \u00b1T',  th: 'props', short: 'Assists' },
-  playerThr: { label: 'Player Threes \u00b1T',   th: 'props', short: 'Threes' },
-  playerStl: { label: 'Player Steals \u00b1T',   th: 'props', short: 'Steals' },
-  playerBlk: { label: 'Player Blocks \u00b1T',   th: 'props', short: 'Blocks' },
+  total:     { label: 'Game Total \u00b1T',  th: 'lines',  short: 'Total', hide: true },
+  teamPts:   { label: 'Team Points \u00b1T', th: 'lines',  short: 'Team pts', hide: true },
+  /* hide: a projection landing within ±T of itself is not a bet anyone can
+     place, so it is no longer a bet type or a record. The units are still
+     produced for the Model Lab, which tunes projection accuracy with them. */
+  playerPts: { label: 'Player Points \u00b1T',   th: 'props', short: 'Points', hide: true },
+  playerReb: { label: 'Player Rebounds \u00b1T', th: 'props', short: 'Rebounds', hide: true },
+  playerAst: { label: 'Player Assists \u00b1T',  th: 'props', short: 'Assists', hide: true },
+  playerThr: { label: 'Player Threes \u00b1T',   th: 'props', short: 'Threes', hide: true },
+  playerStl: { label: 'Player Steals \u00b1T',   th: 'props', short: 'Steals', hide: true },
+  playerBlk: { label: 'Player Blocks \u00b1T',   th: 'props', short: 'Blocks', hide: true },
   dkML:      { label: 'vs DK \u00b7 ML value',   th: 'dk', short: 'DK ML' },
   dkTotal:   { label: 'vs DK \u00b7 Total O/U',  th: 'dk', short: 'DK Tot' },
-  dkSpread:  { label: 'vs DK \u00b7 Spread ATS', th: 'dk', short: 'DK ATS' }
+  dkSpread:  { label: 'vs DK \u00b7 Spread ATS', th: 'dk', short: 'DK ATS' },
+  dkTeamPts: { label: 'vs DK \u00b7 Team points O/U', th: 'dk', short: 'DK Team' },
+  // Player props are graded only against DraftKings' real over/under line.
+  dkPts:     { label: 'vs DK \u00b7 Player points O/U',   th: 'dkprops', short: 'DK Pts' },
+  dkReb:     { label: 'vs DK \u00b7 Player rebounds O/U', th: 'dkprops', short: 'DK Reb' },
+  dkAst:     { label: 'vs DK \u00b7 Player assists O/U',  th: 'dkprops', short: 'DK Ast' },
+  dkThr:     { label: 'vs DK \u00b7 Player threes O/U',   th: 'dkprops', short: 'DK 3PM' },
+  dkStl:     { label: 'vs DK \u00b7 Player steals O/U',   th: 'dkprops', short: 'DK Stl' },
+  dkBlk:     { label: 'vs DK \u00b7 Player blocks O/U',   th: 'dkprops', short: 'DK Blk' }
 };
+/** Bet types: every category except the retired ±T projection checks. */
+function betCats(){ return Object.keys(CAT_META).filter(function(k){ return !CAT_META[k].hide; }); }
 const TOL_KEY_BY_CAT = { total: 'pts', teamPts: 'pts', playerPts: 'stat', playerReb: 'stat', playerAst: 'stat', playerThr: 'cnt', playerStl: 'cnt', playerBlk: 'cnt' };
-const LOCK_DEFAULTS = { winner: 60, lines: 0, props: 0, dk: 0 };
+const LOCK_DEFAULTS = { winner: 60, lines: 0, props: 0, dk: 0, dkprops: 0 };
 const TOL_DEFAULTS = { pts: 4, stat: 3, cnt: 1 };
 // Count stats (threes / steals / blocks) grade at the tighter ±cnt tolerance —
 // ±3 on a 1.2-block projection would be false accuracy.
@@ -485,7 +498,7 @@ function unitHit(u){
 }
 function aggregateUnits(units){
   const cats = {};
-  for (const k in CAT_META){ if (typeof window!=='undefined' && window.__DK_OK===false && /^dk/.test(k)) continue; cats[k] = { hit: 0, n: 0, label: catLabel(k) }; }
+  for (const k of betCats()){ if (typeof window!=='undefined' && window.__DK_OK===false && /^dk/.test(k)) continue; cats[k] = { hit: 0, n: 0, label: catLabel(k) }; }
   const all = { hit: 0, n: 0, label: 'All Locks' };
   for (const u of units){
     if (typeof window!=='undefined' && window.__DK_OK===false && /^dk/.test(u.cat)) continue; 
@@ -518,7 +531,7 @@ function rateBadge(k){
 function catStripHtml(){
   if (!CAT_RECORDS) return '';
   const chips = [];
-  for (const k in CAT_META){
+  for (const k of betCats()){
     if (typeof window !== 'undefined' && window.__DK_OK === false && /^dk/.test(k)) continue;
     const r = catRate(k);
     if (!r) continue;
@@ -1186,6 +1199,7 @@ function projectGameBase(g, injuries, beforeDate){
     total: Math.round((awayPts + homePts) * 10) / 10,
     confTotal: pct(2 * normCdf(hitTol('pts') / sigTotal) - 1),
     confTeam: pct(2 * normCdf(hitTol('pts') / sigTeam) - 1),
+    sigTotal: Math.round(sigTotal * 10) / 10, sigTeam: Math.round(sigTeam * 10) / 10,
     props: buildProps(g, injuries, beforeDate, g.stateCode === 'post')
   };
 }
@@ -1298,7 +1312,9 @@ function actualFor(recData, pid, stat){
   return p ? p[stat] : null;
 }
 
-function propsHtml(proj, recData){
+function propsHtml(proj, recData, gid){
+  const g = state.slate && state.slate.games.find(function(x){ return x.id === gid; });
+  const lines = g ? dkLinesFor(g) : null;
   if (!proj.props.length){
     return '<div class="card"><h2>Player props</h2><div class="muted small">No eligible players \u2014 needs \u22652 prior games and \u2265' + MIN_AVG_MIN + ' avg minutes; OUT players are excluded pre-game.</div></div>';
   }
@@ -1308,23 +1324,27 @@ function propsHtml(proj, recData){
     const stat = s[0];
     const rows = proj.props.filter(function(p){ return p.stat === stat; }).sort(function(a, b){ return b.conf - a.conf; });
     if (!rows.length) continue;
-    const secCat = { pts: 'playerPts', reb: 'playerReb', ast: 'playerAst', tpm: 'playerThr', stl: 'playerStl', blk: 'playerBlk' }[stat];
-    html += '<div class="card"><h2>' + s[1] + ' \u00b1' + statTol(stat) + rateBadge(secCat) + '</h2>';
+    html += '<div class="card"><h2>' + s[1] + ' <span class="small muted">vs DraftKings</span>' + rateBadge(DKP_CAT[stat]) + '</h2>';
     for (const p of rows){
-      const lock = p.conf >= lockTh('props');
+      const L = lines && lines[p.pid] ? lines[p.pid][stat] : undefined;
+      const lean = dkPropLean(p, L);
+      const lock = !!lean && lean.conf >= lockTh('dkprops');
       const act = actualFor(recData, p.pid, stat);
       const delta = act != null ? act - p.proj : null;
-      const hitCls = delta != null ? (Math.abs(delta) <= statTol(stat) ? 'rate-good' : 'rate-bad') : '';
+      const won = lean && act != null && act !== L ? (lean.side === 'OVER' ? act > L : act < L) : null;
+      const hitCls = won == null ? '' : won ? 'rate-good' : 'rate-bad';
       html += '<div class="prow" style="padding:7px 0;border-bottom:1px solid var(--line)">' +
         '<div class="row"><div class="grow">' + esc(p.name) +
         ' <span class="muted small">' + esc(p.team) + ' \u00b7 ' + esc(p.pos) +
         (p.inj === 'questionable' ? ' \u00b7 <span style="color:var(--amber)">Q</span>' : '') + '</span></div>' +
-        '<div><b>' + p.proj + '</b> <span class="small ' + (lock ? 'lock' : 'muted') + '">' + p.conf + '%' + (lock ? ' \ud83d\udd12' : '') + '</span>' +
+        '<div><b>' + p.proj + '</b> ' + (lean
+          ? '<span class="small">DK ' + L + ' \u2192 <b>' + lean.side + '</b></span> <span class="small ' + (lock ? 'lock' : 'muted') + '">' + lean.conf + '%' + (lock ? ' \ud83d\udd12' : '') + '</span>'
+          : '<span class="small muted">' + (lines === undefined ? 'DK line loading\u2026' : 'no DK line') + '</span>') +
         (act != null ? ' <span class="small ' + hitCls + '">' + act + ' (' + (delta >= 0 ? '+' : '') + delta.toFixed(1) + ')</span>' : '') +
         '</div></div>' +
         '<div class="pdetail hidden small muted" style="margin-top:4px">\u03c3 ' + p.sigma.toFixed(1) + ' \u00b7 n=' + p.n +
         ' \u00b7 opp-vs-' + esc(p.pos) + ' factor ' + p.fac.toFixed(2) +
-        ' \u00b7 P(\u00b1' + statTol(stat) + ') = 2\u03a6(' + statTol(stat) + '/' + p.sigma.toFixed(1) + ')\u22121 = ' + p.conf + '%' +
+        (lean ? ' \u00b7 P(' + lean.side.toLowerCase() + ' ' + L + ') = \u03a6(' + (lean.side === 'OVER' ? '' : '\u2212') + '(' + p.proj + ' \u2212 ' + L + ')/' + p.sigma.toFixed(1) + ') = ' + lean.conf + '%' : '') +
         (p.inj === 'questionable' ? ' \u00b7 damped \u00d70.75 (Q)' : '') + '</div></div>';
     }
     html += '</div>';
@@ -1352,14 +1372,18 @@ function betRowsForSearch(q){
     const teamHit = hay.indexOf(q) !== -1;
     if (teamHit){
       out.push({ gid: gid, txt: label + ' \u2014 Winner: ' + proj.winAb, conf: proj.winMetric, lock: proj.winMetric >= lockTh('winner') });
-      out.push({ gid: gid, txt: label + ' \u2014 Total ' + proj.total + ' \u00b1' + hitTol('pts'), conf: proj.confTotal, lock: proj.confTotal >= lockTh('lines') });
+      const dkg = state.dkOdds && state.dkOdds.games && state.dkOdds.games[label];
+      if (dkg && dkg.total != null){ const tc = sideChance(proj.total, dkg.total, proj.sigTotal || SIGMA_TOTAL_PRIOR); out.push({ gid: gid, txt: label + ' \u2014 ' + tc.side + ' ' + dkg.total + ' (proj ' + proj.total + ')', conf: tc.conf, lock: tc.conf >= lockTh('dk') }); }
     }
+    const lines = dkLinesFor(g);
     for (const p of proj.props){
       if (!teamHit && (p.name + ' ' + p.team).toLowerCase().indexOf(q) === -1) continue;
+      const lean = lines ? dkPropLean(p, lines[p.pid] && lines[p.pid][p.stat]) : null;
+      if (!lean) continue;                         // a prop is only a bet against a real line
       out.push({
         gid: gid, inj: p.inj,
-        txt: label + ' \u2014 ' + p.name + ' ' + p.stat + ' ' + p.proj + ' \u00b1' + statTol(p.stat),
-        conf: p.conf, lock: p.conf >= lockTh('props')
+        txt: label + ' \u2014 ' + p.name + ' ' + lean.side + ' ' + lean.line + ' ' + DKP_WORD[p.stat] + ' (proj ' + p.proj + ')',
+        conf: lean.conf, lock: lean.conf >= lockTh('dkprops')
       });
     }
   }
@@ -1780,13 +1804,17 @@ async function runCronGrade(){
         // gm rides along on EVERY lock (props included) so the Board can show a
         // game and everything bet on it in one place
         if (proj.winMetric >= lockTh('winner')) tlocks.push({ cat: 'winner', gm: gm, desc: 'winner ' + proj.winAb, metric: proj.winMetric });
-        if (proj.confTotal >= lockTh('lines')) tlocks.push({ cat: 'total', gm: gm, desc: 'total ' + proj.total + ' \u00b1' + hitTol('pts'), metric: proj.confTotal });
-        if (proj.confTeam >= lockTh('lines')){
-          tlocks.push({ cat: 'teamPts', gm: gm, desc: g.away.abbr + ' points ' + proj.awayPts + ' \u00b1' + hitTol('pts'), metric: proj.confTeam });
-          tlocks.push({ cat: 'teamPts', gm: gm, desc: g.home.abbr + ' points ' + proj.homePts + ' \u00b1' + hitTol('pts'), metric: proj.confTeam });
+        let plines = null;
+        try { plines = await fetchDkProps(g.id); } catch (e) {}
+        for (const sd of [[g.away, proj.awayPts], [g.home, proj.homePts]]){
+          const tl = plines && plines['team:' + sd[0].id];
+          if (!tl) continue;
+          const c = sideChance(sd[1], tl.pts, proj.sigTeam || SIGMA_TEAMPTS_PRIOR);
+          if (c.conf >= lockTh('dk')) tlocks.push({ cat: 'dkTeamPts', gm: gm, desc: sd[0].abbr + ' ' + c.side + ' ' + tl.pts + ' team points (proj ' + sd[1] + ')', metric: c.conf });
         }
         for (const p of (proj.props || [])){
-          if (p.conf >= lockTh('props')) tlocks.push({ cat: p.cat, gm: gm, desc: p.name + ' ' + p.stat + ' ' + p.proj + ' \u00b1' + statTol(p.stat), metric: p.conf });
+          const lean = dkPropLean(p, plines && plines[p.pid] && plines[p.pid][p.stat]);
+          if (lean && lean.conf >= lockTh('dkprops')) tlocks.push({ cat: DKP_CAT[p.stat], gm: gm, desc: p.name + ' ' + lean.side + ' ' + lean.line + ' ' + DKP_WORD[p.stat] + ' (proj ' + p.proj + ')', metric: lean.conf });
         }
         await sleep(60);
       }
@@ -1900,16 +1928,151 @@ function dkUnitsFromRecord(rec, proj, snap){
   if (e.total != null && aTot !== e.total){
     const lean = proj.total > e.total ? 'OVER' : 'UNDER';
     const hit = lean === 'OVER' ? aTot > e.total : aTot < e.total;
-    units.push({ cat: 'dkTotal', metric: proj.winMetric, hit: hit, game: gm,
+    units.push({ cat: 'dkTotal', metric: sideChance(proj.total, e.total, proj.sigTotal || SIGMA_TOTAL_PRIOR).conf, hit: hit, game: gm,
       desc: lean + ' ' + e.total + ' (proj ' + proj.total + ') \u2192 ' + aTot });
   }
   if (e.spreadHome != null){
     const homeCovers = actHomeMargin > -e.spreadHome;
     const ourPickHome = proj.margin > -e.spreadHome;
-    units.push({ cat: 'dkSpread', metric: proj.winMetric, hit: ourPickHome === homeCovers, game: gm,
+    units.push({ cat: 'dkSpread', metric: coverChance(proj.margin, e.spreadHome).conf, hit: ourPickHome === homeCovers, game: gm,
       desc: 'ATS ' + (ourPickHome ? rec.home.ab : rec.away.ab) + ' (DK ' + e.spreadHome + ') \u2192 ' + (homeCovers ? rec.home.ab : rec.away.ab) });
   }
   return units;
+}
+/* ═══ DK PLAYER PROPS — the real over/under lines ═══
+   A player prop is a bet only against a real line. DraftKings' player lines
+   come free from ESPN's odds feed (provider 100 = DraftKings), which keeps a
+   game's closing pre-game line after it ends — so past games are graded
+   against the line you could actually have bet, never against ourselves. */
+const FB_DKP = 'nba_dkprops';             // nba_dkprops/2026-12-27 = { date, games: { eventId: { pid: { pts: 24.5, ... } } } }
+const DKP_TYPES = { 'Total Points': 'pts', 'Total Rebounds': 'reb', 'Total Assists': 'ast', 'Total 3-Point Field Goals': 'tpm', 'Total Steals': 'stl', 'Total Blocks': 'blk' };
+const DKP_CAT = { pts: 'dkPts', reb: 'dkReb', ast: 'dkAst', tpm: 'dkThr', stl: 'dkStl', blk: 'dkBlk' };
+const DKP_STAT = { dkPts: 'pts', dkReb: 'reb', dkAst: 'ast', dkThr: 'tpm', dkStl: 'stl', dkBlk: 'blk' };
+const DKP_WORD = { pts: 'points', reb: 'rebounds', ast: 'assists', tpm: 'threes', stl: 'steals', blk: 'blocks' };
+async function fetchDkProps(eid){
+  const out = {};
+  for (let page = 1; page <= 3; page++){
+    const r = await fetch('https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/' + eid + '/competitions/' + eid + '/odds/100/propBets?limit=1000&page=' + page, { cache: 'no-store' });
+    if (r.status === 404) return out;      // DraftKings posted no props for this game
+    if (!r.ok) throw new Error('ESPN props ' + r.status);
+    const j = await r.json();
+    for (const it of (j.items || [])){
+      if (it.type && it.type.name === 'Team Total Points'){
+        const tm = String((it.team && it.team.$ref) || '').match(/teams\/(\d+)/);
+        const tl = it.current && it.current.target ? +it.current.target.value : NaN;
+        if (tm && isFinite(tl)) out['team:' + tm[1]] = { pts: tl };
+        continue;
+      }
+      const stat = DKP_TYPES[it.type && it.type.name];
+      if (!stat) continue;
+      const m = String((it.athlete && it.athlete.$ref) || '').match(/athletes\/(\d+)/);
+      const line = it.current && it.current.target ? +it.current.target.value : NaN;
+      if (!m || !isFinite(line)) continue;
+      (out[m[1]] = out[m[1]] || {})[stat] = line;
+    }
+    if (!(j.pageCount > page)) break;
+  }
+  // The game's own DraftKings lines (closing, for a finished game): total,
+  // home spread and both moneylines — the same numbers the worker buys live.
+  try {
+    const r = await fetch('https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/' + eid + '/competitions/' + eid + '/odds', { cache: 'no-store' });
+    if (r.ok){
+      const it = ((await r.json()).items || []).find(function(x){ return x.provider && String(x.provider.id) === '100'; });
+      if (it){
+        const ml = function(t){ return t && t.moneyLine != null && isFinite(+t.moneyLine) ? +t.moneyLine : null; };
+        out.game = { total: isFinite(+it.overUnder) && it.overUnder != null ? +it.overUnder : null, spreadHome: isFinite(+it.spread) && it.spread != null ? +it.spread : null,
+          mlHome: ml(it.homeTeamOdds), mlAway: ml(it.awayTeamOdds), homeFav: !!(it.homeTeamOdds && it.homeTeamOdds.favorite) };
+      }
+    }
+  } catch (e) {}
+  return out;
+}
+/** nba_dk-shaped lines for a finished game from ESPN, when the worker bought none. */
+function espnGameLines(rec, lines){
+  const gl = lines && lines.game;
+  if (!gl) return null;
+  return { gm: rec.away.ab + '@' + rec.home.ab, mlHome: gl.mlHome, mlAway: gl.mlAway, spreadHome: gl.spreadHome, total: gl.total,
+    favAb: gl.homeFav ? rec.home.ab : rec.away.ab };
+}
+/** A finished slate's lines: stored once, fetched only for games not stored yet. */
+async function dkPropsForDate(d, eids){
+  state.dkProps = state.dkProps || {};
+  if (!state.dkProps[d]){
+    state.dkProps[d] = {};
+    try { const doc = await fbRead(FB_DKP, d); if (doc && doc.games) state.dkProps[d] = doc.games; } catch (e) {}
+  }
+  const day = state.dkProps[d];
+  const missing = eids.map(String).filter(function(e){ return !(e in day); });
+  let added = 0;
+  for (let i = 0; i < missing.length; i += 4){
+    await Promise.all(missing.slice(i, i + 4).map(async function(e){ try { day[e] = await fetchDkProps(e); added++; } catch (er) {} }));
+  }
+  if (added && fbReady()){ try { await fbWrite(FB_DKP, d, { date: d, games: day }); } catch (e) {} }
+  return day;
+}
+/** P(our side wins) against a line: over/under from a projection and its spread. */
+function sideChance(projV, line, sigma){
+  const pOver = normCdf((projV - line) / sigma);
+  return { side: pOver >= 0.5 ? 'OVER' : 'UNDER', conf: Math.round(100 * Math.max(pOver, 1 - pOver)), line: line };
+}
+/** P(our side covers) DraftKings' home spread, from our projected margin. */
+function coverChance(margin, spreadHome){
+  const pHome = normCdf((margin + spreadHome) / SIGMA_MARGIN);
+  return { home: pHome >= 0.5, conf: Math.round(100 * Math.max(pHome, 1 - pHome)) };
+}
+/** Our side of DraftKings' line: P(over) from the projection and its spread. */
+function dkPropLean(p, line){
+  if (line == null || !isFinite(line) || !(p.sigma > 0)) return null;
+  const pOver = normCdf((p.proj - line) / p.sigma);
+  const over = pOver >= 0.5;
+  return { side: over ? 'OVER' : 'UNDER', conf: Math.round(100 * (over ? pOver : 1 - pOver)), line: line };
+}
+function dkPropUnits(rec, proj, lines){
+  const units = [];
+  if (!lines) return units;
+  const gm = rec.away.ab + '@' + rec.home.ab;
+  for (const side of [['away', proj.awayPts], ['home', proj.homePts]]){
+    const t = rec[side[0]], tl = lines['team:' + t.id];
+    if (!tl || t.pts == null || t.pts === tl.pts) continue;
+    const c = sideChance(side[1], tl.pts, proj.sigTeam || SIGMA_TEAMPTS_PRIOR);
+    units.push({ cat: 'dkTeamPts', metric: c.conf, hit: c.side === 'OVER' ? t.pts > tl.pts : t.pts < tl.pts, game: gm,
+      desc: t.ab + ' ' + c.side + ' ' + tl.pts + ' team points (proj ' + side[1] + ') \u2192 ' + t.pts });
+  }
+  for (const p of proj.props){
+    const L = lines[p.pid] && lines[p.pid][p.stat];
+    const lean = dkPropLean(p, L);
+    if (!lean) continue;
+    const act = actualFor(rec, p.pid, p.stat);
+    if (act == null || act === L) continue;        // sat out, or a push
+    units.push({ cat: DKP_CAT[p.stat], metric: lean.conf, hit: lean.side === 'OVER' ? act > L : act < L, game: gm,
+      desc: p.name + ' ' + lean.side + ' ' + L + ' ' + DKP_WORD[p.stat] + ' (proj ' + p.proj + ') \u2192 ' + act });
+  }
+  return units;
+}
+/* Lines for the slate on screen (Bets, game detail): finished games from the
+   stored closing lines, the rest live from ESPN. Re-renders when they land. */
+function dkLinesFor(g){
+  const v = state.dkpView;
+  if (v && v.date === state.slateDate && v.games[g.id] !== undefined) return v.games[g.id];
+  loadDkpView();
+  return undefined;
+}
+async function loadDkpView(){
+  const ds = state.slateDate;
+  if (!state.slate || state.slate.date !== ds) return;
+  if (state.dkpView && state.dkpView.date === ds && (state.dkpView.loading || state.dkpView.done)) return;
+  state.dkpView = { date: ds, games: {}, loading: true };
+  const v = state.dkpView;
+  const done = state.slate.games.filter(function(g){ return g.completed; }).map(function(g){ return g.id; });
+  try { if (done.length){ const day = await dkPropsForDate(ds, done); done.forEach(function(id){ v.games[id] = day[String(id)] || null; }); } } catch (e) {}
+  for (const g of state.slate.games){
+    if (g.completed) continue;
+    try { v.games[g.id] = await fetchDkProps(g.id); } catch (e){ v.games[g.id] = null; }
+  }
+  v.loading = false; v.done = true;
+  if (state.slateDate !== ds) return;
+  try { if (document.getElementById('tab-bets') && !document.getElementById('tab-bets').classList.contains('hidden')) renderBets(); } catch (e) {}
+  try { if (state.openGameId && typeof openGame === 'function') openGame(state.openGameId); } catch (e) {}
 }
 async function pushDkSnapFB(snap){ if (snap && snap.date) { try { await fbWrite(FB_DK, snap.date, snap); } catch (e) {} } }
 async function seedDkFromFB(){
@@ -1932,6 +2095,7 @@ async function regradeAll(){
   try {
     say('Hydrating\u2026');
     hydrateFromStore();
+    try { const all = await fbListCol(FB_DKP); state.dkProps = state.dkProps || {}; for (const d in all){ if (all[d] && all[d].games) state.dkProps[d] = all[d].games; } } catch (e) {}
     const byDate = loadRecsByDate();
     const dates = Object.keys(byDate).sort();
     state.seasonUnits = {}; state.dkGrades = {};
@@ -1942,6 +2106,8 @@ async function regradeAll(){
       say('Grading ' + d + '\u2026');
       await sleep(0); // let the UI breathe
       const snap = state.dkByDate[d] || loadDkSnap(d);
+      let propLines = {};
+      try { propLines = await dkPropsForDate(d, byDate[d].map(function(r){ return r.id; })); } catch (e) {}
       const units = [];
       const dkTally = { n: 0, usHit: 0, dkHit: 0 };
       for (const rec of byDate[d]){
@@ -1949,9 +2115,17 @@ async function regradeAll(){
         if (!proj){ early++; continue; }
         const u = unitsFromRecord(rec, proj);
         units.push.apply(units, u);
-        units.push.apply(units, dkUnitsFromRecord(rec, proj, snap));
-        if (snap && snap.games){
-          const e = snap.games[rec.away.ab + '@' + rec.home.ab];
+        // the worker's bought snapshot first; ESPN's closing DraftKings line otherwise
+        const gmK = rec.away.ab + '@' + rec.home.ab;
+        let snapUse = snap;
+        if (!(snap && snap.games && snap.games[gmK])){
+          const eg = espnGameLines(rec, propLines[String(rec.id)]);
+          if (eg) snapUse = { games: { [gmK]: eg } };
+        }
+        units.push.apply(units, dkUnitsFromRecord(rec, proj, snapUse));
+        units.push.apply(units, dkPropUnits(rec, proj, propLines[String(rec.id)]));
+        if (snapUse && snapUse.games){
+          const e = snapUse.games[rec.away.ab + '@' + rec.home.ab];
           if (e && e.favAb && rec.home.pts != null && rec.away.pts != null){
             const actW = rec.home.pts > rec.away.pts ? rec.home.ab : rec.away.ab;
             dkTally.n++;
@@ -2442,33 +2616,31 @@ function renderGameDetail(id, summary){
       ' (needs \u226540 team-games). Cloud sync runs automatically on open \u2014 if this persists, the autopilot hasn\u2019t built the season yet (run it once), or tap <b>Facts \u2192 Update</b> to build here. Loading a slate alone doesn\u2019t store box scores.</div></div>';
   } else {
     const lockW = proj.winMetric >= lockTh('winner');
-    const lockT = proj.confTotal >= lockTh('lines');
     html += '<div class="card"><h2>Projection \u00b7 walk-forward (only games before ' + esc(slateD) + ')</h2>' +
       '<div style="font-size:22px;font-weight:800;margin:4px 0">' + esc(g.away.abbr) + ' ' + proj.awayPts + ' \u2014 ' + proj.homePts + ' ' + esc(g.home.abbr) + '</div>' +
       '<div class="small">Winner: <b>' + esc(proj.winAb) + '</b> <span class="' + (lockW ? 'lock' : 'muted') + '">' + proj.winMetric + '%' + (lockW ? ' \ud83d\udd12' : '') + '</span>' +
-      ' \u00b7 Total ' + proj.total + ' \u00b1' + hitTol('pts') + ' <span class="' + (lockT ? 'lock' : 'muted') + '">' + proj.confTotal + '%' + (lockT ? ' \ud83d\udd12' : '') + '</span></div>' +
-      '<div class="small muted" style="margin-top:2px">Team pts \u00b1' + hitTol('pts') + ' conf ' + proj.confTeam + '% per side \u00b7 pace ' + proj.pace.toFixed(1) +
+      ' \u00b7 projected total ' + proj.total + '</div>' +
+      '<div class="small muted" style="margin-top:2px">pace ' + proj.pace.toFixed(1) +
       (proj.A.b2b ? ' \u00b7 ' + esc(g.away.abbr) + ' B2B' : '') + (proj.H.b2b ? ' \u00b7 ' + esc(g.home.abbr) + ' B2B' : '') + '</div>';
     const dk = dkForGame(g, slateD);
     if (dk){
       html += '<div class="small" style="margin-top:4px">DK: ' + esc(dk.favAb || '?') + ' ML ' + (dk.favPrice != null ? dk.favPrice : '\u2014') +
         ' \u00b7 spread ' + esc(g.home.abbr) + ' ' + fmtSigned(dk.spreadHome) +
         ' \u00b7 total ' + (dk.total != null ? dk.total : '\u2014') +
-        (dk.total != null ? ' <span class="muted">(us ' + proj.total + ', \u0394' + fmtSigned(Math.round((proj.total - dk.total) * 10) / 10) + ')</span>' : '') + '</div>';
+        (dk.total != null ? (function(){ const tc = sideChance(proj.total, dk.total, proj.sigTotal || SIGMA_TOTAL_PRIOR); return ' <span class="muted">(us ' + proj.total + ' \u2192 </span><b>' + tc.side + '</b> <span class="muted">' + tc.conf + '%)</span>'; })() : '') + '</div>';
     }
     if (recData && recData.home.pts != null && recData.away.pts != null){
       const aTot = recData.home.pts + recData.away.pts;
       const actW = recData.home.pts > recData.away.pts ? recData.home.ab : recData.away.ab;
       const wOK = actW === proj.winAb;
-      const tOK = Math.abs(aTot - proj.total) <= hitTol('pts');
       html += '<div class="small" style="margin-top:6px">Actual ' + recData.away.pts + '\u2013' + recData.home.pts +
         ' \u00b7 winner <span class="' + (wOK ? 'rate-good' : 'rate-bad') + '">' + (wOK ? '\u2713' : '\u2717') + '</span>' +
-        ' \u00b7 total \u0394' + Math.abs(aTot - proj.total).toFixed(1) + ' <span class="' + (tOK ? 'rate-good' : 'rate-bad') + '">' + (tOK ? '\u2713' : '\u2717') + '</span></div>';
+        ' \u00b7 total ' + aTot + ' (proj ' + proj.total + ')</div>';
     }
     html += '<div style="margin-top:8px"><button class="btn ghost" id="mathBtn">Show math</button></div>' +
       '<div id="mathBox" class="hidden small muted" style="margin-top:8px;white-space:pre-wrap;font-family:ui-monospace,Menlo,monospace">' + esc(mathBreakdown(g, proj)) + '</div></div>';
 
-    html += propsHtml(proj, recData);
+    html += propsHtml(proj, recData, g.id);
   }
 
   el.innerHTML = html;
@@ -2518,14 +2690,13 @@ function mybStripHtml(){
 
 const NB_META = {
   winner:    { tag: 'WINNER',           what: 'our pick wins the game', th: 'winner', mkt: 'winner' },
-  total:     { tag: 'GAME TOTAL',       what: 'the combined score lands within the tolerance of our number', th: 'lines', mkt: 'total' },
-  teamPts:   { tag: 'TEAM POINTS',      what: 'that team’s points land within the tolerance of our number', th: 'lines', mkt: 'teamPts' },
-  playerPts: { tag: 'PLAYER POINTS',    what: 'the player’s points land within the tolerance of our projection', th: 'props', mkt: 'playerPts' },
-  playerReb: { tag: 'PLAYER REBOUNDS',  what: 'the player’s rebounds land within the tolerance of our projection', th: 'props', mkt: 'playerReb' },
-  playerAst: { tag: 'PLAYER ASSISTS',   what: 'the player’s assists land within the tolerance of our projection', th: 'props', mkt: 'playerAst' },
-  playerThr: { tag: 'PLAYER THREES',    what: 'the player’s made threes land within the tolerance of our projection', th: 'props', mkt: 'playerThr' },
-  playerStl: { tag: 'PLAYER STEALS',    what: 'the player’s steals land within the tolerance of our projection', th: 'props', mkt: 'playerStl' },
-  playerBlk: { tag: 'PLAYER BLOCKS',    what: 'the player’s blocks land within the tolerance of our projection', th: 'props', mkt: 'playerBlk' },
+  dkTeamPts: { tag: 'DK TEAM POINTS O/U', what: 'our over/under side of DraftKings’ team total wins', th: 'dk', dk: true },
+  dkPts:     { tag: 'DK PLAYER POINTS O/U',   what: 'our over/under side of DraftKings’ points line wins', th: 'dkprops', dk: true },
+  dkReb:     { tag: 'DK PLAYER REBOUNDS O/U', what: 'our over/under side of DraftKings’ rebounds line wins', th: 'dkprops', dk: true },
+  dkAst:     { tag: 'DK PLAYER ASSISTS O/U',  what: 'our over/under side of DraftKings’ assists line wins', th: 'dkprops', dk: true },
+  dkThr:     { tag: 'DK PLAYER THREES O/U',   what: 'our over/under side of DraftKings’ threes line wins', th: 'dkprops', dk: true },
+  dkStl:     { tag: 'DK PLAYER STEALS O/U',   what: 'our over/under side of DraftKings’ steals line wins', th: 'dkprops', dk: true },
+  dkBlk:     { tag: 'DK PLAYER BLOCKS O/U',   what: 'our over/under side of DraftKings’ blocks line wins', th: 'dkprops', dk: true },
   dkML:      { tag: 'DK MONEYLINE VALUE', what: 'our pick wins where our odds beat DraftKings’ implied price', th: 'dk', dk: true },
   dkTotal:   { tag: 'DK TOTAL O/U',     what: 'our OVER/UNDER lean beats DraftKings’ posted total', th: 'dk', dk: true },
   dkSpread:  { tag: 'DK SPREAD ATS',    what: 'our side covers DraftKings’ posted spread', th: 'dk', dk: true }
@@ -2561,16 +2732,32 @@ function nbRows(k){
         rows.push({ tok: tok, html: nbName(sd[0], tok) + ' — team points ' + sd[1] + ' ±' + hitTol('pts') + nbMark(mark, sd[2]), sub: gm, grade: proj.confTeam,
           why: 'Projected <b>' + sd[1] + '</b> points for ' + esc(sd[0]) + ' from the same walk-forward game script as the total.' });
       }
-    } else if (k === 'playerPts' || k === 'playerReb' || k === 'playerAst' || k === 'playerThr' || k === 'playerStl' || k === 'playerBlk'){
-      const statName = { pts: 'pts', reb: 'reb', ast: 'ast', tpm: 'threes', stl: 'steals', blk: 'blocks' };
+    } else if (k === 'dkTeamPts'){
+      const lines = dkLinesFor(g);
+      if (!lines) continue;
+      for (const sd of [[g.away, proj.awayPts, scored ? recD.away.pts : null], [g.home, proj.homePts, scored ? recD.home.pts : null]]){
+        const tl = lines['team:' + sd[0].id];
+        if (!tl) continue;
+        const c = sideChance(sd[1], tl.pts, proj.sigTeam || SIGMA_TEAMPTS_PRIOR);
+        const tok = 'dkTeamPts|' + g.id + '|' + sd[0].abbr;
+        const mark = sd[2] != null && sd[2] !== tl.pts ? (c.side === 'OVER' ? sd[2] > tl.pts : sd[2] < tl.pts) : null;
+        rows.push({ tok: tok, html: nbName(sd[0].abbr, tok) + ' — <b>' + c.side + '</b> ' + tl.pts + ' team points' + nbMark(mark, sd[2]), sub: gm + ' · proj ' + sd[1], grade: c.conf,
+          why: 'Projected <b>' + sd[1] + '</b> points for ' + esc(sd[0].abbr) + ' against DraftKings’ team total of <b>' + tl.pts + '</b> — ' + c.conf + '% to go ' + c.side + '.' });
+      }
+    } else if (DKP_STAT[k]){
+      const stat = DKP_STAT[k];
+      const lines = dkLinesFor(g);
+      if (!lines) continue;                      // not loaded yet, or DraftKings posted none
       for (const p of proj.props){
-        if (p.cat !== k) continue;
-        const tol = statTol(p.stat);
-        const tok = k + '|' + g.id + '|' + p.pid + '|' + p.stat;
-        const act = actualFor(recD, p.pid, p.stat);
-        const mark = act != null ? Math.abs(act - p.proj) <= tol : null;
-        rows.push({ tok: tok, html: nbName(p.name, tok) + ' — ' + esc(statName[p.stat] || p.stat) + ' ' + p.proj + ' ±' + tol + (p.inj === 'questionable' ? ' <span style="color:var(--amber)">Q</span>' : '') + nbMark(mark, act), sub: gm, grade: p.conf,
-          why: 'Projected <b>' + p.proj + ' ' + esc(statName[p.stat] || p.stat) + '</b> from recent usage, minutes and this matchup’s defense' + (p.inj === 'questionable' ? ' (damped — listed questionable)' : '') + '. Hits within ±' + tol + '.' });
+        if (p.stat !== stat) continue;
+        const L = lines[p.pid] && lines[p.pid][stat];
+        const lean = dkPropLean(p, L);
+        if (!lean) continue;
+        const tok = k + '|' + g.id + '|' + p.pid;
+        const act = actualFor(recD, p.pid, stat);
+        const mark = act != null && act !== L ? (lean.side === 'OVER' ? act > L : act < L) : null;
+        rows.push({ tok: tok, html: nbName(p.name, tok) + ' — <b>' + lean.side + '</b> ' + L + ' ' + DKP_WORD[stat] + (p.inj === 'questionable' ? ' <span style="color:var(--amber)">Q</span>' : '') + nbMark(mark, act), sub: gm + ' · proj ' + p.proj, grade: lean.conf,
+          why: 'Projected <b>' + p.proj + ' ' + DKP_WORD[stat] + '</b> from recent usage, minutes and this matchup’s defense, against DraftKings’ line of <b>' + L + '</b>. With this player’s spread (σ ' + p.sigma.toFixed(1) + '), that is ' + lean.conf + '% to go ' + lean.side + '. Graded against the line: ' + (lean.side === 'OVER' ? 'more than ' : 'fewer than ') + L + ' wins.' });
       }
     } else {
       const snap = state.dkOdds;
@@ -2592,16 +2779,18 @@ function nbRows(k){
         const tok = 'dkTotal|' + g.id;
         let mark = null, extra = null;
         if (scored){ const aTot = recD.home.pts + recD.away.pts; if (aTot !== e.total){ mark = lean === 'OVER' ? aTot > e.total : aTot < e.total; extra = aTot; } }
-        rows.push({ tok: tok, html: nbName(gm, tok) + ' — <b>' + lean + '</b> ' + e.total + nbMark(mark, extra), sub: 'proj ' + proj.total, grade: proj.winMetric,
-          why: 'Our projected total is <b>' + proj.total + '</b> against DraftKings’ posted ' + e.total + ' — lean ' + lean + '.' });
+        const tc = sideChance(proj.total, e.total, proj.sigTotal || SIGMA_TOTAL_PRIOR);
+        rows.push({ tok: tok, html: nbName(gm, tok) + ' — <b>' + lean + '</b> ' + e.total + nbMark(mark, extra), sub: 'proj ' + proj.total, grade: tc.conf,
+          why: 'Our projected total is <b>' + proj.total + '</b> against DraftKings’ posted ' + e.total + ' — ' + tc.conf + '% to go ' + lean + '.' });
       } else if (k === 'dkSpread' && e.spreadHome != null){
         const ourPickHome = proj.margin > -e.spreadHome;
         const side = ourPickHome ? g.home.abbr : g.away.abbr;
         const tok = 'dkSpread|' + g.id;
         let mark = null;
         if (scored){ const homeCovers = (recD.home.pts - recD.away.pts) > -e.spreadHome; mark = ourPickHome === homeCovers; }
-        rows.push({ tok: tok, html: nbName(gm, tok) + ' — ATS <b>' + esc(side) + '</b> (DK ' + e.spreadHome + ')' + nbMark(mark), sub: 'proj margin ' + proj.margin, grade: proj.winMetric,
-          why: 'Our projected home margin is <b>' + proj.margin + '</b> against DraftKings’ spread of ' + e.spreadHome + ' — so we take ' + esc(side) + ' to cover.' });
+        const cc = coverChance(proj.margin, e.spreadHome);
+        rows.push({ tok: tok, html: nbName(gm, tok) + ' — ATS <b>' + esc(side) + '</b> (DK ' + e.spreadHome + ')' + nbMark(mark), sub: 'proj margin ' + proj.margin, grade: cc.conf,
+          why: 'Our projected home margin is <b>' + proj.margin + '</b> against DraftKings’ spread of ' + e.spreadHome + ' — ' + cc.conf + '% that ' + esc(side) + ' covers.' });
       }
     }
   }
@@ -2878,7 +3067,7 @@ function renderFactsBody(){
   }
 
   // Category chips + by-date bars with tap-to-drill
-  const chips = [['allLocks', 'All Locks']].concat(Object.keys(CAT_META).map(function(k){ return [k, CAT_META[k].short]; }));
+  const chips = [['allLocks', 'All Locks']].concat(betCats().map(function(k){ return [k, CAT_META[k].short]; }));
   html += '<div class="card"><h2>By date</h2><div>' +
     chips.map(function(c){
       return '<span class="chip' + (state.factsCat === c[0] ? ' on' : '') + '" data-cat="' + c[0] + '">' + esc(c[1]) + '</span>';
@@ -2898,7 +3087,7 @@ function renderFactsBody(){
   const pick = function(d, cat){
     const us = state.seasonUnits[d];
     return us.filter(function(u){
-      if (!unitQualifies(u)) return false;
+      if (!CAT_META[u.cat] || CAT_META[u.cat].hide || !unitQualifies(u)) return false;
       return cat === 'allLocks' ? true : u.cat === cat;
     });
   };
@@ -2909,7 +3098,7 @@ function renderFactsBody(){
     if (!q.length) return '';
     const hit = q.filter(unitHit).length;
     const pct = Math.round(100 * hit / q.length);
-    const catRows = Object.keys(CAT_META).map(function(k){
+    const catRows = betCats().map(function(k){
       const cq = pick(d, k);
       if (!cq.length) return '';
       const ch = cq.filter(unitHit).length;
@@ -2929,7 +3118,7 @@ function renderFactsBody(){
 }
 
 function marketRows(s){
-  return Object.keys(CAT_META).map(function(k){
+  return betCats().map(function(k){
     return '<div class="row" style="padding:5px 0"><div class="grow small">' + esc(catLabel(k)) + '</div>' +
       '<input type="checkbox" data-mkt="' + k + '"' + (s.markets[k] !== false ? ' checked' : '') + '></div>';
   }).join('');
@@ -2955,11 +3144,11 @@ function renderSettings(){
 
     '<div class="card"><h2>Lock thresholds (min confidence %)</h2>' +
       thRow('winner', 'Winner') +
-      thRow('lines', 'Game total / team points') +
-      thRow('props', 'Player props (pts \u00b7 reb \u00b7 ast)') +
+      thRow('dk', 'vs DK game lines (ML value · total · spread · team points)') +
+      thRow('dkprops', 'Player props vs DK (chance of the over/under side)') +
       '<div class="small muted" style="margin-top:6px">Raising these means fewer, stronger locks \u2014 the honest lever toward the 85% target. Any change re-grades every stored unit instantly.</div></div>' +
 
-    '<div class="card"><h2>Hit tolerances (\u00b1 counts as correct)</h2>' +
+    '<div class="card"><h2>Projection tolerances (Model Lab only)</h2><div class="small muted" style="margin-bottom:4px">How close a projection must land to count as accurate when the Lab tunes the model. These are not bets and no record shown to members uses them.</div>' +
       tolRow('pts', '\u00b1 points (game total / team pts)') +
       tolRow('stat', '\u00b1 stat (player pts / reb / ast)') + '</div>' +
 

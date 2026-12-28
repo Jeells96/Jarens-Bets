@@ -1410,10 +1410,11 @@ async function fsListDocs(collectionPath, pageSize) {
    real numbers. Applied per bet category from the Board (accuracy/lab_cfg —
    one tiny doc read on open); the threshold itself never changes. */
 let LAB_CFG = null;
-const LAB_CATS = ['winner', 'total', 'teamPts', 'teamYds', 'playerYds', 'anytimeTd', 'firstTd', 'dkSpread', 'playerRecCnt', 'playerPassTd'];
+const LAB_CATS = ['winner', 'total', 'teamPts', 'teamYds', 'playerYds', 'anytimeTd', 'firstTd', 'dkSpread', 'playerRecCnt', 'playerPassTd', 'dkOuTotal', 'dkTeamPts', 'dkYds'];
 const FINE2LAB = { winner: 'winner', total: 'total', awayPts: 'teamPts', homePts: 'teamPts',
   teamPass: 'teamYds', teamRush: 'teamYds', playerPass: 'playerYds', playerRush: 'playerYds', playerRec: 'playerYds',
-  anytimeTd: 'anytimeTd', firstTd: 'firstTd', dkSpread: 'dkSpread', playerRecCnt: 'playerRecCnt', playerPassTd: 'playerPassTd' };
+  anytimeTd: 'anytimeTd', firstTd: 'firstTd', dkSpread: 'dkSpread', playerRecCnt: 'playerRecCnt', playerPassTd: 'playerPassTd',
+  dkOuTotal: 'dkOuTotal', dkTeamPts: 'dkTeamPts', dkPassYds: 'dkYds', dkRushYds: 'dkYds', dkRecYds: 'dkYds' };
 function calApply(map, g) { if (!map || !map.bins) return g; for (const b of map.bins) { if (g >= b.lo && g < b.hi) return b.rate; } return g; }
 function calGrade(fineCat, g) {
   const lab = FINE2LAB[fineCat] || fineCat;
@@ -1506,7 +1507,8 @@ async function runLab() {
       }
     }
     const TH = { winner: lockTh('winner'), total: lockTh('lines'), teamPts: lockTh('lines'), teamYds: lockTh('lines'),
-      playerYds: lockTh('yards'), anytimeTd: lockTh('anytimeTd'), firstTd: lockTh('firstTd') };
+      playerYds: lockTh('yards'), anytimeTd: lockTh('anytimeTd'), firstTd: lockTh('firstTd'),
+      dkSpread: lockTh('dk'), playerRecCnt: lockTh('dk'), playerPassTd: lockTh('dk'), dkOuTotal: lockTh('dk'), dkTeamPts: lockTh('dk'), dkYds: lockTh('dk') };
     const rate = arr => { let h = 0; arr.forEach(x => { if (x[1]) h++; }); return arr.length ? { hit: h, n: arr.length, pct: Math.round(1000 * h / arr.length) / 10 } : null; };
     const base = {}, best = {}; let anyFwd = false;
     for (const cat of LAB_CATS) {
@@ -2901,6 +2903,12 @@ async function loadWeek() {
 
     showLoader(95, 'Computing projections', '');
     state.games = gamesData.map(g => buildGame(g.event, g.summary)).filter(Boolean);
+    {
+      showLoader(97, 'DraftKings lines', '');
+      const lp = ensureNflLines(state.games, state.season, state.week).catch(() => {});
+      const quick = await Promise.race([lp.then(() => true), new Promise(r => setTimeout(() => r(false), 8000))]);
+      if (!quick) lp.then(() => { try { render(); } catch (e) {} });
+    }
 
     showLoader(100, 'Done', '');
     setStatus('live', state.season + ' · Week ' + state.week, state.games.length + ' games');
@@ -3642,24 +3650,27 @@ const PROP_COLHEAD =
 function buildBetSearchResults(query) {
   const q = query.trim().toLowerCase();
   if (q.length < 2) return '';
-  const all = gatherAllProps();
+  // Only real bets: a player's OVER/UNDER of a posted DraftKings yards line
+  const all = gatherLineBets().filter(r => r.position);
   const matches = all.filter(r =>
     r.name.toLowerCase().includes(q) || r.abbr.toLowerCase().includes(q) || r.oppAbbr.toLowerCase().includes(q)
   ).slice(0, 40);
   if (!matches.length) return '<div class="gb-empty">No bets match "' + escapeHtml(query) + '".</div>';
   return matches.map(r => {
-    const isLock = r.conf >= lockTh('yards');
-    const actualCell = r.completed
-      ? '<div class="prop-actual ' + (r.hit ? 'hit' : 'miss') + '"><span class="cell-lbl">act</span>' + r.actual + ' ' + fmtSigned(r.delta, 0) + '</div>'
+    const gr = Math.round(calGrade(r.cat, r.conf));
+    const isLock = gr >= lockTh('dk');
+    const done = r.completed && r.actual != null;
+    const actualCell = done
+      ? '<div class="prop-actual ' + (r.hit === true ? 'hit' : r.hit === false ? 'miss' : 'na') + '"><span class="cell-lbl">act</span>' + r.actual + '</div>'
       : '<div class="prop-actual na"><span class="cell-lbl">act</span>—</div>';
-    return '<div class="props-row search-hit ' + (r.completed ? (r.hit ? 'is-hit' : 'is-miss') : '') + (isLock ? ' is-lock-hl' : '') + '" data-opengame="' + escapeHtml(r.gameId) + '">' +
+    return '<div class="props-row search-hit ' + (r.hit === true ? 'is-hit' : r.hit === false ? 'is-miss' : '') + (isLock ? ' is-lock-hl' : '') + '" data-opengame="' + escapeHtml(r.gameId) + '">' +
       '<span class="pos-tag pos-' + r.position + '">' + r.position + '</span>' +
       '<div class="props-name">' + escapeHtml(r.name) +
         '<span class="prop-team">' + escapeHtml(r.abbr) + ' vs ' + escapeHtml(r.oppAbbr) + '</span>' +
-        '<span class="props-stattype">' + r.statType + (isLock ? ' 🔒' : '') + (r.inj === 'questionable' ? ' <span class="inj-tag">Q</span>' : '') + '</span>' +
+        '<span class="props-stattype">' + escapeHtml(r.what) + ' · <b>' + r.lean + ' ' + r.line + '</b> (DK)' + (isLock ? ' 🔒' : '') + (r.inj === 'questionable' ? ' <span class="inj-tag">Q</span>' : '') + '</span>' +
       '</div>' +
-      '<div class="props-conf"><span class="conf-pip conf-' + r.tier + '"></span>' + r.conf + '%</div>' +
-      '<div class="prop-proj"><span class="cell-lbl">proj</span>' + r.projYds + '<span class="unit">yd</span></div>' +
+      '<div class="props-conf"><span class="conf-pip conf-' + confTier(gr) + '"></span>' + gr + '%</div>' +
+      '<div class="prop-proj"><span class="cell-lbl">proj</span>' + r.projV + '<span class="unit">yd</span></div>' +
       actualCell +
     '</div>';
   }).join('');
@@ -3919,7 +3930,7 @@ function renderScoreSection(g, proj, isOpen) {
               'win prob = Φ(margin / ' + MARGIN_SIGMA + ')<br>' +
               'data sources: ' + (state.week > 1 ? 'weeks 1–' + (state.week - 1) + ' of ' + state.season + ' + all of ' + (state.season - 1) : 'all of ' + (state.season - 1) + ' (no prior weeks this season)') + '<br>' +
               'prior season blend weight: ' + (priorSeasonWeight() * 100).toFixed(0) + '% (Wk ' + state.week + ')<br>' +
-              'within ±' + hitTol('pts') + ' = HIT' +
+              'totals and team points are graded only as OVER/UNDER of DraftKings’ real line (Bets tab)' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -3941,7 +3952,7 @@ function renderTeamYdsSection(g, proj, isOpen, expanded) {
       const projYds = cat === 'pass' ? projPass : projRush;
       const actualYds = g.teamYards[team.id] ? (cat === 'pass' ? g.teamYards[team.id].passYds : g.teamYards[team.id].rushYds) : null;
       const delta = actualYds != null ? actualYds - projYds : null;
-      const hit = delta != null ? Math.abs(delta) <= hitTol('yds') : null;
+      const hit = null;   // DraftKings posts no team-yards line, so this is a projection, not a bet
       const rowKey = 'ty-' + side + '-' + cat;
       const isRowOpen = !!expanded[rowKey];
 
@@ -3961,18 +3972,18 @@ function renderTeamYdsSection(g, proj, isOpen, expanded) {
         '<div class="m-row total"><span class="k">Projection</span><span class="v">' + projYds + '</span></div>' +
         (actualYds != null ?
           '<div class="m-actual">' +
-            '<div class="m-row"><span class="k">Actual</span><span class="v" style="color:' + (hit ? 'var(--accent)' : 'var(--hot)') + '">' + actualYds + '</span></div>' +
-            '<div class="m-row"><span class="k">Δ vs proj</span><span class="v" style="color:' + (hit ? 'var(--accent)' : 'var(--hot)') + '">' + fmtSigned(delta, 0) + '</span></div>' +
-            '<div class="m-row"><span class="k">Hit (±' + hitTol('yds') + ')</span><span class="v" style="color:' + (hit ? 'var(--accent)' : 'var(--hot)') + '">' + (hit ? 'YES' : 'NO') + '</span></div>' +
-          '</div>' : '');
+            '<div class="m-row"><span class="k">Actual</span><span class="v">' + actualYds + '</span></div>' +
+            '<div class="m-row"><span class="k">Δ vs proj</span><span class="v">' + fmtSigned(delta, 0) + '</span></div>' +
+          '</div>' : '') +
+        '<div class="m-formula">Projection only — DraftKings posts no team-yards line, so this is not a bet and not graded.</div>';
 
       rows.push(
-        '<div class="prop-row ' + (isRowOpen ? 'expanded' : '') + (actualYds != null ? (hit ? ' is-hit' : ' is-miss') : '') + (proj.conf >= lockTh('lines') ? ' is-lock-hl' : '') + '" data-rowkey="' + rowKey + '">' +
+        '<div class="prop-row ' + (isRowOpen ? 'expanded' : '') + '" data-rowkey="' + rowKey + '">' +
           '<span class="pos-tag pos-TM">' + escapeHtml(team.abbr) + '</span>' +
-          '<div class="prop-name">' + (cat === 'pass' ? 'Passing yards' : 'Rushing yards') + '<span class="prop-team">conf ' + proj.conf + '%' + (proj.conf >= lockTh('lines') ? ' 🔒' : '') + '</span></div>' +
+          '<div class="prop-name">' + (cat === 'pass' ? 'Passing yards' : 'Rushing yards') + '<span class="prop-team">projection · no DK line</span></div>' +
           '<div class="prop-proj">' + projYds + '<span class="unit">yd</span></div>' +
           (actualYds != null
-            ? '<div class="prop-actual ' + (hit ? 'hit' : 'miss') + '">' + actualYds + ' ' + fmtSigned(delta, 0) + '</div>'
+            ? '<div class="prop-actual na">' + actualYds + ' ' + fmtSigned(delta, 0) + '</div>'
             : '<div class="prop-actual na">—</div>') +
           '<span class="prop-caret">▾</span>' +
         '</div>' +
@@ -4026,7 +4037,12 @@ function renderPropsSection(g, proj, isOpen, expanded) {
           const projYds = got.yds;
           const actual = getPlayerStatActual(p, stat);
           const delta = g.completed ? actual - projYds : null;
-          const hit = delta != null ? Math.abs(delta) <= hitTol('yds') : null;
+          // The bet is our OVER/UNDER side of DraftKings' real line — nothing else grades
+          const dlG = (state.nflLines || {})[String(g.id)];
+          const dkL = dlG && dlG.players && dlG.players[String(p.id)] ? dlG.players[String(p.id)][stat] : null;
+          const ou = dkL != null && projYds > 0 ? ouCall(projYds, dkL, pc.sigma, g.completed ? null : inj) : null;
+          const hit = ou && g.completed ? ouResult(ou.lean, actual, dkL) : null;
+          const ouLock = !!ou && calGrade(DK_YDS_CAT[stat], ou.conf) >= lockTh('dk');
           const rowKey = 'pp-' + pos + '-' + p.id + '-' + stat;
           const isRowOpen = !!expanded[rowKey];
           const baseKey = stat + 'Yds';
@@ -4044,25 +4060,28 @@ function renderPropsSection(g, proj, isOpen, expanded) {
               '<div class="m-row"><span class="k">Weather</span><span class="v">×' + got.wxMult.toFixed(2) + '</span></div>' +
               '<div class="m-row"><span class="k">Environment</span><span class="v">×' + got.envMult.toFixed(2) + '</span></div>' +
               '<div class="m-row"><span class="k">Weekly volatility σ (' + pc.sampleN + 'g' + (pc.playerSigma != null ? ', player ' + pc.playerSigma.toFixed(0) : '') + ', shrunk to pos prior)</span><span class="v">' + pc.sigma.toFixed(0) + ' yds</span></div>' +
-              '<div class="m-row"><span class="k">P(±' + hitTol('yds') + ' hit) = 2Φ(' + hitTol('yds') + '/σ)−1' + (!g.completed && inj === 'questionable' ? ' ×0.75 questionable' : '') + '</span><span class="v">' + pc.conf + '%</span></div>' +
-              '<div class="m-row total"><span class="k">Projected ' + statTitle[stat].toLowerCase() + '</span><span class="v">' + projYds + '</span></div>';
+              '<div class="m-row total"><span class="k">Projected ' + statTitle[stat].toLowerCase() + '</span><span class="v">' + projYds + '</span></div>' +
+              (ou
+                ? '<div class="m-row"><span class="k">DraftKings line</span><span class="v">' + dkL + '</span></div>' +
+                  '<div class="m-row"><span class="k">P(' + ou.lean + ') = Φ(±(proj − line)/σ)' + (!g.completed && inj === 'questionable' ? ' · damped, questionable' : '') + '</span><span class="v">' + ou.conf + '%</span></div>'
+                : '<div class="m-row"><span class="k">DraftKings line</span><span class="v">none posted — no bet</span></div>');
           }
           if (g.completed) {
             breakdown +=
               '<div class="m-actual">' +
-                '<div class="m-row"><span class="k">Actual ' + statTitle[stat].toLowerCase() + '</span><span class="v" style="color:' + (hit ? 'var(--accent)' : 'var(--hot)') + '">' + actual + '</span></div>' +
-                '<div class="m-row"><span class="k">Δ vs proj</span><span class="v" style="color:' + (hit ? 'var(--accent)' : 'var(--hot)') + '">' + fmtSigned(delta, 0) + '</span></div>' +
-                '<div class="m-row"><span class="k">Hit (±' + hitTol('yds') + ')</span><span class="v" style="color:' + (hit ? 'var(--accent)' : 'var(--hot)') + '">' + (hit ? 'YES' : 'NO') + '</span></div>' +
+                '<div class="m-row"><span class="k">Actual ' + statTitle[stat].toLowerCase() + '</span><span class="v">' + actual + '</span></div>' +
+                '<div class="m-row"><span class="k">Δ vs proj</span><span class="v">' + fmtSigned(delta, 0) + '</span></div>' +
+                (ou ? '<div class="m-row"><span class="k">' + ou.lean + ' ' + dkL + '</span><span class="v" style="color:' + (hit == null ? 'inherit' : hit ? 'var(--accent)' : 'var(--hot)') + '">' + (hit == null ? 'PUSH' : hit ? 'WON' : 'LOST') + '</span></div>' : '') +
               '</div>';
           }
 
           rows.push(
-            '<div class="prop-row ' + (isRowOpen ? 'expanded' : '') + (g.completed ? (hit ? ' is-hit' : ' is-miss') : '') + (pc.conf >= lockTh('yards') && lockTh('yards') > 0 ? ' is-lock-hl' : '') + '" data-rowkey="' + rowKey + '">' +
+            '<div class="prop-row ' + (isRowOpen ? 'expanded' : '') + (hit === true ? ' is-hit' : hit === false ? ' is-miss' : '') + (ouLock ? ' is-lock-hl' : '') + '" data-rowkey="' + rowKey + '">' +
               '<span class="pos-tag pos-' + pos + '">' + pos + '</span>' +
-              '<div class="prop-name">' + escapeHtml(p.name) + '<span class="prop-team">' + escapeHtml(p.abbr) + ' · ' + STAT_LABEL[stat] + ' · conf ' + pc.conf + '%' + (pc.conf >= lockTh('yards') && lockTh('yards') > 0 ? ' 🔒' : '') + (!g.completed && inj === 'questionable' ? ' <span class="inj-tag">Q</span>' : '') + '</span></div>' +
+              '<div class="prop-name">' + escapeHtml(p.name) + '<span class="prop-team">' + escapeHtml(p.abbr) + ' · ' + STAT_LABEL[stat] + ' · ' + (ou ? '<b>' + ou.lean + ' ' + dkL + '</b> ' + ou.conf + '%' : 'no DK line') + (ouLock ? ' 🔒' : '') + (!g.completed && inj === 'questionable' ? ' <span class="inj-tag">Q</span>' : '') + '</span></div>' +
               '<div class="prop-proj"><span class="cell-lbl">proj</span>' + projYds + '<span class="unit">yd</span></div>' +
               (g.completed
-                ? '<div class="prop-actual ' + (hit ? 'hit' : 'miss') + '"><span class="cell-lbl">act</span>' + actual + ' ' + fmtSigned(delta, 0) + '</div>'
+                ? '<div class="prop-actual ' + (hit === true ? 'hit' : hit === false ? 'miss' : 'na') + '"><span class="cell-lbl">act</span>' + actual + '</div>'
                 : '<div class="prop-actual na"><span class="cell-lbl">act</span>—</div>') +
               '<span class="prop-caret">▾</span>' +
             '</div>' +
@@ -4070,7 +4089,7 @@ function renderPropsSection(g, proj, isOpen, expanded) {
               '<div class="math">' +
                 '<div class="m-title">' + escapeHtml(p.name) + ' · ' + statTitle[stat] + '</div>' +
                 breakdown +
-                '<div class="m-formula">±' + hitTol('yds') + ' of projection counts as a HIT · pass/rush/rec graded separately</div>' +
+                '<div class="m-formula">Graded only as OVER/UNDER of DraftKings’ real line (exact push = no result) · no line = no bet</div>' +
               '</div>' +
             '</div>'
           );
@@ -4387,20 +4406,29 @@ function attachDetailHandlers(g) {
 // ============================================================================
 const CAT_META = {
   winner:     { label: 'Winner',              th: 'winner',    short: 'Winner' },
-  total:      { label: 'Game Total ±3',       th: 'lines',     short: 'Total' },
-  awayPts:    { label: 'Away Score ±3',       th: 'lines',     short: 'Away pts' },
-  homePts:    { label: 'Home Score ±3',       th: 'lines',     short: 'Home pts' },
-  teamPass:   { label: 'Team Pass Yds ±10',   th: 'lines',     short: 'Team pass' },
-  teamRush:   { label: 'Team Rush Yds ±10',   th: 'lines',     short: 'Team rush' },
-  playerPass: { label: 'Player Pass Yds ±10', th: 'yards',     short: 'Pass yds' },
-  playerRush: { label: 'Player Rush Yds ±10', th: 'yards',     short: 'Rush yds' },
-  playerRec:  { label: 'Player Rec Yds ±10',  th: 'yards',     short: 'Rec yds' },
+  // hide: "lands within ±T of our own number" is not a bet anyone can place.
+  // Still graded (the Model Lab calibrates from them) but never shown as a
+  // bet type or a success rate — the dk* over/unders below replace them.
+  total:      { label: 'Game Total ±3',       th: 'lines',     short: 'Total', hide: true },
+  awayPts:    { label: 'Away Score ±3',       th: 'lines',     short: 'Away pts', hide: true },
+  homePts:    { label: 'Home Score ±3',       th: 'lines',     short: 'Home pts', hide: true },
+  teamPass:   { label: 'Team Pass Yds ±10',   th: 'lines',     short: 'Team pass', hide: true },
+  teamRush:   { label: 'Team Rush Yds ±10',   th: 'lines',     short: 'Team rush', hide: true },
+  playerPass: { label: 'Player Pass Yds ±10', th: 'yards',     short: 'Pass yds', hide: true },
+  playerRush: { label: 'Player Rush Yds ±10', th: 'yards',     short: 'Rush yds', hide: true },
+  playerRec:  { label: 'Player Rec Yds ±10',  th: 'yards',     short: 'Rec yds', hide: true },
   anytimeTd:  { label: 'TD Locks (rush/rec)', th: 'anytimeTd', short: 'TD lock' },
   firstTd:    { label: 'First TD Pick',       th: 'firstTd',   short: '1st TD' },
   dkSpread:   { label: 'ATS (DK Spread)',     th: 'dk',        short: 'ATS' },
   playerRecCnt: { label: 'Receptions O/U (DK line)', th: 'dk',  short: 'Receptions' },
   playerPassTd: { label: 'QB Pass TDs O/U (DK line)', th: 'dk', short: 'Pass TDs' },
+  dkOuTotal:  { label: 'Game Total O/U (DK line)',  th: 'dk', short: 'Total O/U' },
+  dkTeamPts:  { label: 'Team Points O/U (DK line)', th: 'dk', short: 'Team pts O/U' },
+  dkPassYds:  { label: 'Pass Yds O/U (DK line)',    th: 'dk', short: 'Pass yds O/U' },
+  dkRushYds:  { label: 'Rush Yds O/U (DK line)',    th: 'dk', short: 'Rush yds O/U' },
+  dkRecYds:   { label: 'Rec Yds O/U (DK line)',     th: 'dk', short: 'Rec yds O/U' },
 };
+function betCatKeys() { return Object.keys(CAT_META).filter(k => !CAT_META[k].hide); }
 function catDesc(k) {
   const t = lockTh(CAT_META[k].th);
   const gate = t > 0 ? ' · locks ≥' + t + '%' : ' · all graded';
@@ -4408,7 +4436,7 @@ function catDesc(k) {
   if (k === 'anytimeTd') return 'Scored a rush/rec TD (never passing)' + gate;
   if (k === 'firstTd') return 'Pick scored the actual first rush/rec TD' + gate;
   if (k === 'dkSpread') return 'Picked side covers the real DraftKings spread' + gate;
-  if (k === 'playerRecCnt' || k === 'playerPassTd') return 'Beat the real DraftKings line (no line = not graded)' + gate;
+  if (k === 'playerRecCnt' || k === 'playerPassTd' || /^dk(OuTotal|TeamPts|PassYds|RushYds|RecYds)$/.test(k)) return 'Our OVER/UNDER side of the real DraftKings line wins (no line = not graded · exact push skipped)' + gate;
   if (['total','awayPts','homePts'].includes(k)) return 'Within ±' + hitTol('pts') + ' pts' + gate;
   return 'Within ±' + hitTol('yds') + ' yds' + gate;
 }
@@ -4544,7 +4572,7 @@ function catLabel(k) {
 // Aggregate raw units into per-category records, applying CURRENT thresholds
 function aggregateUnits(units) {
   const cats = {};
-  for (const k in CAT_META){ if (typeof window!=='undefined' && window.__DK_OK===false && isDkCat(k)) continue; cats[k] = { hit: 0, n: 0, label: catLabel(k), desc: catDesc(k) }; }
+  for (const k of betCatKeys()){ if (typeof window!=='undefined' && window.__DK_OK===false && isDkCat(k)) continue; cats[k] = { hit: 0, n: 0, label: catLabel(k), desc: catDesc(k) }; }
   const all = { hit: 0, n: 0, label: 'All Locks', desc: 'Every qualifying lock across all categories combined' };
   for (const u of units) {
     if (typeof window!=='undefined' && window.__DK_OK===false && isDkCat(u.cat)) continue; 
@@ -4585,11 +4613,8 @@ function gradeWeek() {
 
     // ATS — projected margin vs the REAL stored DraftKings spread (pushes skip)
     {
-      const dkEv = findDKEventForGame(g);
-      const spr = dkEv && dkEv.markets && dkEv.markets.spreads;
-      const homeLine = spr ? spr.find(o => o.name === g.home.name || o.name === dkEv.home) : null;
-      if (homeLine && homeLine.point != null && g.home.score != null) {
-        const dkHomeSpread = +homeLine.point;
+      const dkHomeSpread = dkHomeSpreadFor(g);
+      if (dkHomeSpread != null && g.home.score != null) {
         const actualHomeMargin = g.home.score - g.away.score;
         if (actualHomeMargin !== -dkHomeSpread) {
           const pHome = normCdf(((proj.homePts - proj.awayPts) + dkHomeSpread) / MARGIN_SIGMA);
@@ -4690,6 +4715,12 @@ function gradeWeek() {
       desc: r.name + ' ' + r.lean + ' ' + r.line + ' ' + (r.cat === 'playerRecCnt' ? 'receptions' : 'pass TDs') + ' (proj ' + r.projCnt + ', ' + r.conf + '%) → ' + r.actual });
   }
 
+  // Points and yards — OVER/UNDER of DraftKings' real line (pushes skip)
+  for (const r of gatherLineBets()) {
+    if (!r.completed || r.hit == null) continue;
+    units.push({ cat: r.cat, metric: r.conf, hit: r.hit, game: r.gm, desc: lineBetDesc(r) + ' → ' + r.actual });
+  }
+
   const cats = aggregateUnits(units);
   // Per-game breakdown: each game's QUALIFYING locks (current thresholds)
   const perGame = gamesGraded.map(entry => {
@@ -4759,6 +4790,7 @@ async function gradeWeekBlind(W) {
       if (game && game.completed) weekGames.push(game);
     }
   }
+  try { await ensureNflLines(weekGames, state.season, W); } catch (e) {}
   const savedPriorWeeks = state.priorWeeks, savedWeek = state.week, savedGames = state.games;
   state.priorWeeks = pw; state.week = W; state.games = weekGames;
   let graded;
@@ -5117,7 +5149,7 @@ function renderFacts(main) {
     }).join('');
 
     // Category selector chips for the by-week view (All Locks first)
-    const scanCatKeys = ['allLocks'].concat(Object.keys(CAT_META));
+    const scanCatKeys = ['allLocks'].concat(betCatKeys());
     const selCat = state.scanCatFilter && scanCatKeys.includes(state.scanCatFilter) ? state.scanCatFilter : 'allLocks';
     const scanCatShort = (k) => k === 'allLocks' ? 'All Locks' : CAT_META[k].short;
     const catChips = scanCatKeys.map(k =>
@@ -5230,7 +5262,7 @@ function renderFacts(main) {
     }
 
     // Per-game locks breakdown — filterable by bet category
-    const pgKeys = ['all'].concat(Object.keys(CAT_META));
+    const pgKeys = ['all'].concat(betCatKeys());
     const pgSel = state.pgCatFilter && pgKeys.includes(state.pgCatFilter) ? state.pgCatFilter : 'all';
     const pgChips = pgKeys.map(k =>
       '<button class="chip ' + (pgSel === k ? 'active' : '') + '" data-pgcat="' + k + '">' + (k === 'all' ? 'All' : escapeHtml(CAT_META[k].short)) + '</button>'
@@ -5407,6 +5439,144 @@ function getPlayerCntProj(p, key, ctx) {
   const wxD = 1 + 0.5 * (wx - 1);
   return { cnt: Math.round(base * damped * wxD * 10) / 10, base, mult: damped };
 }
+/* ═══ DRAFTKINGS' REAL LINES, FREE FROM ESPN ═════════════════════════════════
+   ESPN's odds feed carries DraftKings' own lines (provider 100) for every game,
+   and a finished game keeps its closing pre-game line — so the whole season
+   grades against what you could actually have bet, back to Week 1, with no
+   paid odds call. Points and yards are only ever an OVER/UNDER of that line;
+   a player or game DraftKings didn't price has no bet and no grade. */
+const NFL_LINES_COL = 'nfl_dkprops';   // nfl_dkprops/2026_W05 = { season, week, games: '{"eventId":{total,spreadHome,team:{},players:{}}}' }
+const NFL_PROP_TYPES = { 'Total Passing Yards (incl. overtime)': 'pass', 'Total Rushing Yards (incl. overtime)': 'rush', 'Total Receiving Yards (incl. overtime)': 'rec' };
+const TOTAL_SIGMA = 13.5;     // SD of an NFL game total around a fair line
+const TEAM_PTS_SIGMA = 9.5;   // SD of one team's points
+async function fetchNflLines(eid) {
+  const base = 'https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/events/' + eid + '/competitions/' + eid + '/odds';
+  const out = { players: {}, team: {} };
+  const idOf = ref => (String((ref && ref.$ref) || '').match(/\/(?:athletes|teams)\/(\d+)/) || [])[1];
+  for (let page = 1; page <= 3; page++) {
+    const r = await fetch(base + '/100/propBets?limit=1000&page=' + page, { cache: 'no-store' });
+    if (r.status === 404) break;
+    if (!r.ok) throw new Error('ESPN props HTTP ' + r.status);
+    const j = await r.json();
+    for (const it of (j.items || [])) {
+      const t = it.type && it.type.name;
+      const v = it.current && it.current.target ? +it.current.target.value : NaN;
+      if (!isFinite(v)) continue;
+      if (NFL_PROP_TYPES[t] && it.athlete) { const id = idOf(it.athlete); if (id) (out.players[id] = out.players[id] || {})[NFL_PROP_TYPES[t]] = v; }
+      else if (t === 'Team Total Points' && it.team) { const id = idOf(it.team); if (id) out.team[id] = v; }
+    }
+    if (!(j.pageCount > page)) break;
+  }
+  try {
+    const r = await fetch(base, { cache: 'no-store' });
+    if (r.ok) {
+      const it = ((await r.json()).items || []).find(x => x.provider && String(x.provider.id) === '100');
+      if (it) {
+        if (it.overUnder != null && isFinite(+it.overUnder)) out.total = +it.overUnder;
+        if (it.spread != null && isFinite(+it.spread)) out.spreadHome = +it.spread;   // home team's number
+      }
+    }
+  } catch (e) {}
+  return out;
+}
+/* Lines for a set of games: a finished week's are stored once in Firebase and
+   read back; anything not final is fetched fresh. */
+async function ensureNflLines(games, season, week) {
+  const L = state.nflLines = state.nflLines || {};
+  const need = games.filter(g => g && L[String(g.id)] === undefined);
+  if (!need.length) return;
+  const docPath = NFL_LINES_COL + '/' + season + '_W' + String(week).padStart(2, '0');
+  let stored = {};
+  try { const d = await fsGetDoc(docPath); if (d && d.games) stored = typeof d.games === 'string' ? JSON.parse(d.games) : d.games; } catch (e) {}
+  const todo = [];
+  for (const g of need) { const k = String(g.id); if (g.completed && stored[k] !== undefined) L[k] = stored[k]; else todo.push(g); }
+  let added = 0;
+  for (let i = 0; i < todo.length; i += 4) {
+    await Promise.all(todo.slice(i, i + 4).map(async g => {
+      try {
+        const k = String(g.id);
+        L[k] = await fetchNflLines(g.id);
+        if (g.completed) { stored[k] = L[k]; added++; }
+      } catch (e) {}
+    }));
+  }
+  if (added) { try { await fsSetDoc(docPath, { season, week, games: JSON.stringify(stored), t: Date.now() }); } catch (e) {} }
+}
+function dkHomeSpreadFor(g) {
+  const dkEv = findDKEventForGame(g);
+  const spr = dkEv && dkEv.markets && dkEv.markets.spreads;
+  const homeLine = spr ? spr.find(o => o.name === g.home.name || o.name === dkEv.home) : null;
+  if (homeLine && homeLine.point != null) return +homeLine.point;
+  const l = (state.nflLines || {})[String(g.id)];
+  return l && l.spreadHome != null ? +l.spreadHome : null;
+}
+function ouCall(projV, line, sigma, inj) {
+  const pOver = normCdf((projV - line) / sigma);
+  let conf = Math.max(pOver, 1 - pOver) * 100;
+  if (inj === 'questionable') conf = 50 + (conf - 50) * 0.75;  // damp toward a coin flip
+  return { lean: pOver >= 0.5 ? 'OVER' : 'UNDER', conf: Math.max(5, Math.min(95, Math.round(conf))) };
+}
+function ouResult(lean, actual, line) {
+  if (actual == null || actual === line) return null;           // not final, or an exact push
+  return lean === 'OVER' ? actual > line : actual < line;
+}
+const DK_YDS_CAT = { pass: 'dkPassYds', rush: 'dkRushYds', rec: 'dkRecYds' };
+/* Every points/yards bet this week: our side of DraftKings' real line. */
+function gatherLineBets() {
+  const out = [];
+  const L = state.nflLines || {};
+  for (const g of state.games) {
+    const lines = L[String(g.id)];
+    if (!lines) continue;
+    const proj = projectGame(g);
+    if (!proj) continue;
+    const gm = g.away.abbr + '@' + g.home.abbr;
+    const fin = g.completed && g.home.score != null && g.away.score != null;
+    const base = { gameId: g.id, completed: g.completed, gm };
+    if (lines.total != null) {
+      const c = ouCall(proj.total, lines.total, TOTAL_SIGMA);
+      const actual = fin ? g.away.score + g.home.score : null;
+      out.push(Object.assign({ cat: 'dkOuTotal', name: gm, abbr: '', oppAbbr: '', what: 'total points', line: lines.total, projV: proj.total, actual, hit: ouResult(c.lean, actual, lines.total) }, base, c));
+    }
+    for (const side of ['away', 'home']) {
+      const t = g[side], line = lines.team && lines.team[String(t.id)];
+      if (line == null) continue;
+      const pv = side === 'away' ? proj.awayPts : proj.homePts;
+      const c = ouCall(pv, line, TEAM_PTS_SIGMA);
+      const actual = fin ? t.score : null;
+      out.push(Object.assign({ cat: 'dkTeamPts', name: t.abbr, abbr: t.abbr, oppAbbr: side === 'away' ? g.home.abbr : g.away.abbr, what: 'team points', line, projV: pv, actual, hit: ouResult(c.lean, actual, line) }, base, c));
+    }
+    for (const side of ['away', 'home']) {
+      const team = g[side];
+      const ctx = playerProjContext(g, proj, side);
+      for (const p of g.players) {
+        if (p.team !== team.id || !['QB', 'RB', 'WR', 'TE'].includes(p.position)) continue;
+        const pl = lines.players && lines.players[String(p.id)];
+        if (!pl) continue;
+        const inj = g.completed ? null : playerInjury(g, p);
+        if (inj === 'out') continue;
+        const ppr = projectPlayer(p);
+        for (const stat of statLinesForPosition(p.position, ppr.blended)) {
+          const line = pl[stat];
+          if (line == null) continue;
+          const got = getPlayerStatProj(p, stat, ctx);
+          if (!(got.yds > 0)) continue;                         // no projection → no bet
+          const sg = playerStatSigma(p, stat, p.position);
+          const c = ouCall(got.yds, line, sg.sigma, inj);
+          const actual = g.completed ? getPlayerStatActual(p, stat) : null;
+          out.push(Object.assign({ cat: DK_YDS_CAT[stat], name: p.name, abbr: p.abbr, oppAbbr: side === 'away' ? g.home.abbr : g.away.abbr, position: p.position, inj,
+            what: STAT_LABEL[stat].toLowerCase(), line, projV: Math.round(got.yds), actual, hit: ouResult(c.lean, actual, line) }, base, c));
+        }
+      }
+    }
+  }
+  return out;
+}
+function lineBetDesc(r) {
+  const pv = typeof r.projV === 'number' ? (Math.round(r.projV * 10) / 10) : r.projV;
+  return r.name + ' ' + r.lean + ' ' + r.line + ' ' + r.what + ' (proj ' + pv + ', ' + r.conf + '%)';
+}
+
 function gatherCountProps() {
   const out = [];
   for (const g of state.games) {
@@ -5537,15 +5707,14 @@ function mybStripHtml(){
 
 const GB_META = {
   winner:   { tag: 'WINNER',      what: 'our pick wins the game', th: 'winner', rateKeys: ['winner'] },
-  total:    { tag: 'GAME TOTAL',  what: 'the combined score lands within the tolerance of our number', th: 'lines', rateKeys: ['total'] },
-  teamPts:  { tag: 'TEAM POINTS', what: 'that team’s points land within the tolerance of our number', th: 'lines', rateKeys: ['awayPts', 'homePts'] },
-  teamYds:  { tag: 'TEAM YARDS',  what: 'that team’s pass/rush yards land within the tolerance', th: 'lines', rateKeys: ['teamPass', 'teamRush'] },
-  playerYds:{ tag: 'PLAYER YARDS', what: 'the player’s yards land within the tolerance of our projection', th: 'yards', rateKeys: ['playerPass', 'playerRush', 'playerRec'] },
+  dkOuTotal:{ tag: 'GAME TOTAL O/U', what: 'our OVER/UNDER side of DraftKings’ game total wins', th: 'dk', rateKeys: ['dkOuTotal'] },
+  dkTeamPts:{ tag: 'TEAM POINTS O/U', what: 'our OVER/UNDER side of DraftKings’ team total wins', th: 'dk', rateKeys: ['dkTeamPts'] },
+  dkYds:    { tag: 'PLAYER YARDS O/U', what: 'our OVER/UNDER side of DraftKings’ yards line wins', th: 'dk', rateKeys: ['dkPassYds', 'dkRushYds', 'dkRecYds'] },
   anytimeTd:{ tag: 'ANYTIME TD',  what: 'the player scores a touchdown', th: 'anytimeTd', rateKeys: ['anytimeTd'] },
   firstTd:  { tag: 'FIRST TD',    what: 'the player scores the game’s first touchdown', th: 'firstTd', rateKeys: ['firstTd'] },
   dkSpread: { tag: 'SPREAD (ATS)', what: 'our side covers the real DraftKings spread', th: 'dk', rateKeys: ['dkSpread'] },
-  playerRecCnt: { tag: 'RECEPTIONS', what: 'the player’s catch count lands within the tolerance of our number', th: 'yards', rateKeys: ['playerRecCnt'] },
-  playerPassTd: { tag: 'PASS TDS', what: 'the QB’s passing TDs land within the tolerance of our number', th: 'yards', rateKeys: ['playerPassTd'] }
+  playerRecCnt: { tag: 'RECEPTIONS', what: 'our OVER/UNDER side of DraftKings’ receptions line wins', th: 'dk', rateKeys: ['playerRecCnt'] },
+  playerPassTd: { tag: 'PASS TDS', what: 'our OVER/UNDER side of DraftKings’ pass-TD line wins', th: 'dk', rateKeys: ['playerPassTd'] }
 };
 function gbRate(keys) {
   const cats = state.fsAccuracy && state.fsAccuracy.cats;
@@ -5560,7 +5729,18 @@ function gbRows(key) {
   const rows = [];
   let _early = null;
   const push = (tok, html, sub, grade, mark, why) => rows.push({ tok, html, sub, grade, mark, why, early: _early });
-  if (key === 'playerYds') {
+  if (key === 'dkOuTotal' || key === 'dkTeamPts' || key === 'dkYds') {
+    for (const r of gatherLineBets()) {
+      if (key === 'dkYds' ? !/^dk(Pass|Rush|Rec)Yds$/.test(r.cat) : r.cat !== key) continue;
+      _early = gbEarly(state.games.find(x => String(x.id) === String(r.gameId)));
+      const tok = r.cat + '|' + r.name + '|' + r.gameId;
+      const pv = typeof r.projV === 'number' ? (Math.round(r.projV * 10) / 10) : r.projV;
+      push(tok, gbName(r.name, tok) + ' — <b>' + r.lean + ' ' + r.line + '</b> ' + escapeHtml(r.what),
+        (r.cat === 'dkOuTotal' ? '' : r.abbr + ' vs ' + r.oppAbbr + ' · ') + 'DK line' + (r.inj === 'questionable' ? ' · Q' : ''), calGrade(r.cat, r.conf),
+        r.completed ? r.hit : null,
+        'We project <b>' + pv + ' ' + escapeHtml(r.what) + '</b> against DraftKings’ real line of <b>' + r.line + '</b> — ' + r.conf + '% to go ' + r.lean + '. Graded only against the book’s line, never our own number' + (r.actual != null ? '. Actual: ' + r.actual + (r.actual === r.line ? ' (push — not graded)' : '') : '') + '.');
+    }
+  } else if (key === 'playerYds') {
     for (const r of gatherAllProps()) {
       _early = gbEarly(state.games.find(x => String(x.id) === String(r.gameId)));
       const tok = 'playerYds|' + r.name + '|' + r.stat + '|' + r.gameId;
@@ -5598,11 +5778,8 @@ function gbRows(key) {
         push(tok, gbName(gm, tok) + ' — winner <b>' + pickAb + '</b>', '', pickProb, mark,
           'Model win probability for <b>' + pickAb + '</b>: ' + pickProb + '. Built from team offense/defense ratings, home-field and rest — open the game on the Today tab for the full breakdown.');
       } else if (key === 'dkSpread') {
-        const dkEv = findDKEventForGame(g);
-        const spr = dkEv && dkEv.markets && dkEv.markets.spreads;
-        const homeLine = spr ? spr.find(o => o.name === g.home.name || o.name === dkEv.home) : null;
-        if (homeLine && homeLine.point != null) {
-          const dkHomeSpread = +homeLine.point;
+        const dkHomeSpread = dkHomeSpreadFor(g);
+        if (dkHomeSpread != null) {
           const pHome = normCdf(((proj.homePts - proj.awayPts) + dkHomeSpread) / MARGIN_SIGMA);
           const pickHome = pHome >= 0.5;
           const pickAb = pickHome ? g.home.abbr : g.away.abbr;
@@ -6455,12 +6632,14 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
         const sb = sbRes.ok ? await sbRes.json() : null;
         const evWeek = (sb && sb.events) || [];
         const tlocks = [];
+        let skippedEarly = 0;
         if (evWeek.length && sb.week && sb.week.number && sb.season && sb.season.year){
           state.season = sb.season.year;
           state.week = sb.week.number;
           await loadWeek(); // builds state.games with full projections context
           try { await loadRemoteDKOdds(); } catch (e) {} // ATS needs the stored DK spreads
-          let skippedEarly = 0;
+          try { await ensureNflLines(state.games, state.season, state.week); } catch (e) {}
+          const lineBetsNow = gatherLineBets();
           for (const g of state.games){
             if (g.completed) continue;
             /* Never publish a bet whose injury/weather inputs aren't posted yet
@@ -6474,17 +6653,15 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
             const pickAb = proj.projWinner === 'home' ? g.home.abbr : g.away.abbr;
             const gmTag = gm + dayTag;
             if (pickProb >= lockTh('winner')) tlocks.push({ cat: 'winner', gm: gmTag, desc: 'winner ' + pickAb, metric: pickProb });
-            if (calGrade('total', proj.conf) >= lockTh('lines')){
-              tlocks.push({ cat: 'total', gm: gmTag, desc: 'total ' + proj.total.toFixed(1) + ' ±' + hitTol('pts'), metric: proj.conf });
-              tlocks.push({ cat: 'awayPts', gm: gmTag, desc: g.away.abbr + ' points ' + proj.awayPts.toFixed(1) + ' ±' + hitTol('pts'), metric: proj.conf });
-              tlocks.push({ cat: 'homePts', gm: gmTag, desc: g.home.abbr + ' points ' + proj.homePts.toFixed(1) + ' ±' + hitTol('pts'), metric: proj.conf });
+            // Points/yards — only as OVER/UNDER of DraftKings' real line
+            for (const r of lineBetsNow) {
+              if (String(r.gameId) !== String(g.id)) continue;
+              const gr = Math.round(calGrade(r.cat, r.conf));
+              if (gr >= lockTh('dk')) tlocks.push({ cat: r.cat, gm: gmTag, desc: lineBetDesc(r), metric: gr });
             }
             // ATS — only when a REAL DraftKings spread is stored for this game
-            const dkEvSL = findDKEventForGame(g);
-            const sprSL = dkEvSL && dkEvSL.markets && dkEvSL.markets.spreads;
-            const hlSL = sprSL ? sprSL.find(o => o.name === g.home.name || o.name === dkEvSL.home) : null;
-            if (hlSL && hlSL.point != null){
-              const dkHS = +hlSL.point;
+            const dkHS = dkHomeSpreadFor(g);
+            if (dkHS != null){
               const pHomeSL = normCdf(((proj.homePts - proj.awayPts) + dkHS) / MARGIN_SIGMA);
               const pickHomeSL = pHomeSL >= 0.5;
               const atsProb = Math.round(calGrade('dkSpread', Math.max(pHomeSL, 1 - pHomeSL) * 100));
