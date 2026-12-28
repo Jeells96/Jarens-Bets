@@ -182,15 +182,32 @@ body{
 .readout{ min-height:24px; margin-top:2px; }
 .shimmer{ width:70px; height:20px; }
 .statemsg{ font-size:11px; }
-.cta{ margin-top:7px; padding:9px 10px; font-size:12.5px; border-radius:9px; white-space:nowrap; overflow:hidden; }
-.cta > span:first-child{ overflow:hidden; text-overflow:ellipsis; }
-.cta .arrow{ font-size:15px; }
-.cta2{ margin-top:7px; padding:9px 8px; font-size:12.5px; gap:5px; }
-.cardbody:has(.cta2){ display:grid; grid-template-columns:1fr 1fr; gap:0 6px; }
-.cardbody:has(.cta2) > .sb{ grid-column:1 / -1; }
-.cardbody:has(.cta2) .btnbadge{ display:none; }
-.cardbody:has(.cta2) .arrow{ display:none; }
-.cardbody:has(.cta2) .cta{ justify-content:center; padding-left:4px; padding-right:4px; }
+.cta{ margin-top:6px; padding:0 2px; background:transparent; color:var(--lane); border-radius:0;
+  font-size:12px; font-weight:800; letter-spacing:.02em; justify-content:flex-start; gap:5px; white-space:nowrap; }
+.cta:hover{ filter:none; }
+.cta .arrow{ font-size:13px; }
+.cta::after{ content:''; position:absolute; inset:0; }     /* the whole tile is the tap target */
+.cta2{ margin-top:6px; justify-content:flex-start; }
+.cta2 > span:nth-of-type(2){ flex:0 0 auto; text-align:left; }
+.cta2 .btnbadge{ display:none; }
+.card.usefree .cta:not(.cta2), .card.usefree #sb-mlb{ display:none !important; }
+.card:not(.usefree) .cta2, .card:not(.usefree) #sb-free{ display:none !important; }
+.card.usefree #sb-free{ display:block !important; margin-top:0 !important; }
+/* View stats dropdown */
+.statsbtn{ display:flex; width:100%; justify-content:space-between; align-items:center; margin:10px 0 0;
+  background:var(--panel); border:1px solid var(--hair2); border-radius:12px; color:var(--bone);
+  font:inherit; font-size:13px; font-weight:800; letter-spacing:.03em; padding:10px 13px; cursor:pointer; }
+.statsbtn .chev{ color:var(--dim2); font-size:11px; }
+#statsbox{ margin-top:8px; background:var(--panel); border:1px solid var(--hair2); border-radius:12px; padding:4px 12px 8px; }
+.stapp{ padding:8px 0 4px; border-top:1px solid var(--hair2); }
+.stapp:first-child{ border-top:0; }
+.stapp .sth{ display:flex; justify-content:space-between; align-items:baseline; font:700 10px/1.2 ui-monospace,Menlo,monospace;
+  letter-spacing:.16em; text-transform:uppercase; color:var(--lane); margin-bottom:3px; }
+.stapp .sth .age{ color:var(--dim2); letter-spacing:.04em; text-transform:none; font-weight:600; }
+.strow{ display:grid; grid-template-columns:1fr auto auto auto; gap:9px; align-items:baseline; padding:3px 0; font-size:13px; }
+.strow .l{ color:var(--bone); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.strow .p{ font:700 14px/1 ui-monospace,Menlo,monospace; color:var(--lane); }
+.strow .x{ font:600 11px/1 ui-monospace,Menlo,monospace; color:var(--dim2); text-align:right; min-width:46px; }
 #cards > .card:last-child:nth-child(odd) .logohead{ height:46px; }
 .btnbadge{ font-size:8px; padding:3px 5px; }
 
@@ -415,6 +432,10 @@ body{
   </div>
 
   <main id="cards"><!-- cards injected --></main>
+  <div id="statswrap">
+    <button class="statsbtn" id="statsbtn" type="button"><span>&#128202; View stats &middot; top categories</span><span class="chev" id="statschev">&#9662;</span></button>
+    <div id="statsbox" style="display:none"></div>
+  </div>
   <section id="superlocks" class="hidden" style="display:none"></section>
 
   <button id="a2hs-btn" type="button">
@@ -486,7 +507,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28m';
+var BOARD_BUILD = '2026-12-28n';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -814,10 +835,10 @@ function cardShell(s){
     '<div class="subcap">' + esc(s.secondary.caption) + '</div>' +
     '<a class="cta cta2" href="' + esc(bust(s.secondary.url)) + '" data-app="' + esc(s.secondary.key) + '" target="_blank" rel="noopener">' +
       '<span class="btnbadge">' + esc(s.secondary.badge) + '</span>' +
-      '<span>' + esc(String(s.secondary.label).replace(/\s*Version$/i, '')) + '</span><span class="arrow">&rarr;</span></a>'
+      '<span>Open Free</span><span class="arrow">&rarr;</span></a>'
   ) : '';
   return '' +
-  '<section class="card" style="--lane:' + s.lane + '">' +
+  '<section class="card" data-key="' + s.key + '" style="--lane:' + s.lane + '">' +
     '<div class="logohead">' +
       '<img class="logo" src="' + LOGOS[s.logoKey || s.key] + '" alt="' + esc(s.name) + ' logo">' +
       (s.badge ? '<span class="freebadge">' + esc(s.badge) + '</span>' : '') +
@@ -828,7 +849,7 @@ function cardShell(s){
         '<div class="lab">Most accurate markets</div>' +
         '<div class="readout"><div class="shimmer"></div></div></div>' +
       '<a class="cta" href="' + esc(bust(s.url)) + '" data-app="' + s.key + '" target="_blank" rel="noopener">' +
-        '<span>' + (s.secondary ? 'Premium' : 'Enter') + '</span><span class="arrow">&rarr;</span></a>' +
+        '<span>Open</span><span class="arrow">&rarr;</span></a>' +
       secondary +
     '</div>' +
   '</section>';
@@ -848,6 +869,40 @@ function countUp(el, target){
   requestAnimationFrame(step);
 }
 
+/* Every app's top categories, kept for the View stats dropdown. */
+var BOARD_STATS = {};
+function useFreeMlb(){ return !appGranted('mlb'); }   // only the free app → show it in Premium's place
+function ageText(t){
+  if (!t) return '';
+  var ms = Date.now() - new Date(String(t)).getTime(); if (!isFinite(ms)) return '';
+  var d = ms / 86400000; return 'graded ' + (d < 1 ? Math.max(1, Math.round(ms / 3600000)) + 'h' : Math.round(d) + 'd') + ' ago';
+}
+function renderStats(){
+  var box = document.getElementById('statsbox');
+  if (!box || box.style.display === 'none') return;
+  var owner = isOwnerAccount();
+  var html = SITES.filter(function(s){ return !s.hidden; }).map(function(s){
+    var key = (s.key === 'mlb' && useFreeMlb()) ? 'mlbfree' : s.key, st = BOARD_STATS[key];
+    var head = '<div class="sth"><span>' + esc(s.name + (key === 'mlbfree' ? ' Free' : '') + ' \u00b7 ' + s.sport) + '</span>' +
+      (owner && st && st.t ? '<span class="age">' + esc(ageText(st.t)) + '</span>' : '') + '</div>';
+    if (!st || !st.markets || !st.markets.length) return '<div class="stapp" style="--lane:' + s.lane + '">' + head + '<div class="strow"><span class="l" style="color:var(--dim)">' + (st ? 'Record syncing' : 'Loading\u2026') + '</span></div></div>';
+    return '<div class="stapp" style="--lane:' + s.lane + '">' + head + st.markets.map(function(m){
+      return '<div class="strow"><span class="l">' + esc(m.label) + '</span><span class="p">' + m.pct + '%</span>' +
+        '<span class="x">' + (m.px != null ? (m.px > 0 ? '+' + m.px : '\u2212' + Math.abs(m.px)) : '') + '</span>' +
+        '<span class="x">' + m.hit + '/' + m.n + '</span></div>';
+    }).join('') + '</div>';
+  }).join('');
+  box.innerHTML = html + '<div style="font-size:11px;color:var(--dim2);padding-top:6px">% = how often the bet won · line = average DraftKings price it was graded at · won/total</div>';
+}
+function wireStats(){
+  var b = document.getElementById('statsbtn'); if (!b || b._w) return; b._w = 1;
+  b.addEventListener('click', function(){
+    var box = document.getElementById('statsbox'), open = box.style.display === 'none';
+    box.style.display = open ? '' : 'none';
+    document.getElementById('statschev').innerHTML = open ? '&#9652;' : '&#9662;';
+    renderStats();
+  });
+}
 function fillResult(s, result){
   var sb = document.getElementById('sb-' + s.key);
   if (!sb) return;
@@ -855,6 +910,7 @@ function fillResult(s, result){
     var mk = result.data.markets;
     if (!BOARD_DK_OK) mk = mk.filter(function(m){ return !/\bDK\b|DraftKings|vs DK/i.test(m.label || ''); });
     sb.classList.remove('state');
+    BOARD_STATS[s.key] = { markets: mk, t: result.data.t }; renderStats();
     var rows = mk.map(function(m, i){
       return '<li class="t3row' + (i === 0 ? ' lead' : '') + '">' +
         '<span class="rk">' + (i + 1) + '</span>' +
@@ -869,7 +925,7 @@ function fillResult(s, result){
       var ageTxt = ageDays < 1 ? Math.max(1, Math.round(ageMs / 3600000)) + 'h ago' : Math.round(ageDays) + 'd ago';
       var staleAfter = s.key === 'nfl' ? 8 : 2.5; // weekly league vs daily leagues
       var stale = ageDays > staleAfter;
-      freshLine = stale ? '<div class="lab" style="margin-top:4px;color:#ffb454" title="record last graded ' + ageTxt + '">\u26a0 graded ' + ageTxt + '</div>' : '';
+      freshLine = (stale && isOwnerAccount()) ? '<div class="lab" style="margin-top:4px;color:#ffb454" title="record last graded ' + ageTxt + '">\u26a0 graded ' + ageTxt + '</div>' : '';
     }
     sb.innerHTML =
       '<div class="lab">Most accurate markets <span style="opacity:.6;font-weight:600">· % · right/total</span></div>' +
@@ -912,6 +968,7 @@ async function fillFreeTop3(){
     var top = rankMarkets(rows, 3);
     if (!top.length){ setMsg('<span class="k">Record syncing.</span> Free rates appear after the next graded slate.'); return; }
     sb.classList.remove('state');
+    BOARD_STATS.mlbfree = { markets: top, t: null }; renderStats();
     var lis = top.map(function(m, i){
       return '<li class="t3row' + (i === 0 ? ' lead' : '') + '">' +
         '<span class="rk">' + (i + 1) + '</span>' +
@@ -1165,6 +1222,7 @@ async function refreshRecords(){
 async function boot(){
   var cards = SITES.filter(function(s){ return !s.hidden; });
   document.getElementById('cards').innerHTML = cards.map(cardShell).join('');
+  wireStats();
 
   // Enter -> open the app inside the Board. Modifier/middle click and long-press
   // still use the real href to open a standalone tab.
@@ -1938,6 +1996,9 @@ function markLockedCards(){
   gateSuperPill(); // always run — even before the cards mount
   var els = document.querySelectorAll('.cta[data-app]');
   if (!els.length){ setTimeout(markLockedCards, 800); return; }
+  // Premium members never see the free app; free-only members see it in Premium's place
+  var mc = document.querySelector('.card[data-key="mlb"]'); if (mc) mc.classList.toggle('usefree', useFreeMlb());
+  renderStats();
   els.forEach(function(a){
     var k = a.getAttribute('data-app');
     if (appGranted(k)){ a.style.opacity = ''; a.title = ''; }        // reset (un-dim) when access is granted
@@ -4495,6 +4556,7 @@ function showView(which){
   var isSuper = which === 'super';
   if (isSuper && !superLocksAllowed()){ showDeniedNote('superlocks'); return; } // locked — pitch the upgrade
   document.getElementById('cards').style.display = isSuper ? 'none' : '';
+  document.getElementById('statswrap').style.display = isSuper ? 'none' : '';
   document.getElementById('superlocks').style.display = isSuper ? '' : 'none';
   var vsp = document.getElementById('vSuper');
   vsp.classList.toggle('on', isSuper);
