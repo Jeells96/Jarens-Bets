@@ -1788,7 +1788,15 @@ function cacheKey(url) {
   return 'gl_' + CACHE_VERSION + '_' + url;
 }
 
+/* In-memory copies for this page's lifetime. Full-season scans grade every
+   week against all the weeks before it; game summaries are too big to stay in
+   localStorage, so without these each scan re-downloaded the same finished
+   games ~10× (≈6,000 requests a run — far past the cron's 20-minute limit). */
+const _memJSON = new Map();   // scoreboards (small)
+const _tyMemo = {};           // eventId -> team yards from its summary (finished games)
+const _gameMemo = {};         // eventId -> built finished game
 async function cachedJSON(url) {
+  if (_memJSON.has(url)) return _memJSON.get(url);
   const k = cacheKey(url);
   try {
     const raw = localStorage.getItem(k);
@@ -1798,6 +1806,7 @@ async function cachedJSON(url) {
     }
   } catch (e) {}
   const data = await fetchJSON(url);
+  if (/\/scoreboard\?/.test(url)) _memJSON.set(url, data);
   try {
     const s = JSON.stringify({ ts: Date.now(), data });
     if (s.length < 800_000) localStorage.setItem(k, s);
@@ -4758,8 +4767,11 @@ async function buildPriorWeeksUpTo(upTo) {
       if (!home || !away) continue;
       const hs = +home.score, as = +away.score;
       if (isNaN(hs) || isNaN(as)) continue;
-      let teamYds = {};
-      try { teamYds = extractTeamYardsFromSummary(await fetchSummary(ev.id)); } catch {}
+      let teamYds = _tyMemo[ev.id];
+      if (!teamYds) {
+        teamYds = {};
+        try { teamYds = extractTeamYardsFromSummary(await fetchSummary(ev.id)); _tyMemo[ev.id] = teamYds; } catch {}
+      }
       const hY = teamYds[home.team.id], aY = teamYds[away.team.id];
       for (const [t, oId, pf, pa, my, opp, isH] of [
         [home.team.id, away.team.id, hs, as, hY, aY, true],
@@ -4785,10 +4797,11 @@ async function gradeWeekBlind(W) {
   const weekGames = [];
   if (sbW && sbW.events) {
     for (const ev of sbW.events) {
+      if (_gameMemo[ev.id]) { weekGames.push(_gameMemo[ev.id]); continue; }
       let summary = null;
       try { summary = await fetchSummary(ev.id); } catch {}
       const game = buildGame(ev, summary);
-      if (game && game.completed) weekGames.push(game);
+      if (game && game.completed) { weekGames.push(game); if (summary) _gameMemo[ev.id] = game; }
     }
   }
   try { await ensureNflLines(weekGames, state.season, W); } catch (e) {}
@@ -6592,7 +6605,7 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
       await scanFullSeason();
       let scan = state.seasonScan || {};
       let weeks = scan.weeks ? scan.weeks.length : 0;
-      let graded = 0; try { (scan.weeks || []).forEach(function (w) { graded += (w && w.n) || (w && w.graded) || 0; }); } catch (e) {}
+      let graded = 0; try { (scan.weeks || []).forEach(function (w) { graded += (w && w.n) || (w && w.graded) || (w && w.units ? w.units.length : 0); }); } catch (e) {}
       // Offseason: the current season has no completed games yet, so scan the
       // previous one instead — keeps the record verified and the per-week raw
       // units (the Board's lock-grade preview reads them) populated year-round.
@@ -6603,7 +6616,7 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
         await scanFullSeason();
         scan = state.seasonScan || {};
         weeks = scan.weeks ? scan.weeks.length : 0;
-        graded = 0; try { (scan.weeks || []).forEach(function (w) { graded += (w && w.n) || (w && w.graded) || 0; }); } catch (e) {}
+        graded = 0; try { (scan.weeks || []).forEach(function (w) { graded += (w && w.n) || (w && w.graded) || (w && w.units ? w.units.length : 0); }); } catch (e) {}
       }
       clearInterval(prog);
       /* RETENTION: keep current + previous season (the prior-season blend
