@@ -437,7 +437,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28j';
+var BOARD_BUILD = '2026-12-28k';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -1172,6 +1172,8 @@ function isOwnerAccount(){
   try {
     var m = JSON.parse(localStorage.getItem('board_member_v3') || 'null');
     if (!m || m.free || !m.code) return false;               // free devices never count
+    // signed in with the owner PIN itself ("admin"): the PIN was already typed once
+    if (String(m.name || '').trim().toLowerCase() === 'admin' && adminPinOk(m.code)) return true;
     return OWNER_NAMES.indexOf(String(m.name || '').trim().toLowerCase()) !== -1;
   } catch (e){ return false; }
 }
@@ -3130,6 +3132,7 @@ async function openSettingsPanel(){
           '<option value="unlimited"' + sel(dkMode, 'unlimited') + '>Unlimited</option>' +
           '<option value="limited"' + sel(dkMode, 'limited') + '>DK days 1–15</option>' +
           '<option value="off"' + sel(dkMode, 'off') + '>Off</option></select></label>' +
+        '<label class="hint" style="display:flex;gap:4px;align-items:center" title="Notifications are on for every member until you switch them off here"><input type="checkbox" class="m-notify"' + (m.notify === false ? '' : ' checked') + ' style="margin:0">\ud83d\udd14 Alerts</label>' +
       '</div>' +
       '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">' +
         APP_KEYS.map(function(a){
@@ -3559,6 +3562,7 @@ async function openSettingsPanel(){
         apps: apps.length === APP_KEYS.length ? null : apps,
         dk: dkMode !== 'off', dkMode: dkMode,
         paidUntil: paidEl && paidEl.value ? paidEl.value : null,
+        notify: row.querySelector('.m-notify') && !row.querySelector('.m-notify').checked ? false : undefined,   // absent = on
         dev: dev,   // devices already authorised — they skip the code prompt
         tier: row.querySelector('.m-tier').value, sport: row.querySelector('.m-sport').value });
     });
@@ -4854,6 +4858,10 @@ document.addEventListener('DOMContentLoaded', boot);
   function memberKey(name){ return String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); }
   function myKey(){ return ownerHere() ? 'jaren_eells' : memberKey(memberName()); }
   function supported(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+  /* Notifications are a plan feature: on for every member until the owner
+     switches them off on that member's row in Board settings. The sender
+     checks the same flag, so this is enforced there too, not just hidden. */
+  function notifyAllowed(){ return ownerHere() || !(CURRENT_MEMBER && CURRENT_MEMBER.notify === false); }
   function installed(){ return !!(window.__homeScreen && window.__homeScreen.standalone); }
   function permission(){ try { return Notification.permission; } catch (e){ return 'default'; } }
   function b64u(s){
@@ -4871,6 +4879,7 @@ document.addEventListener('DOMContentLoaded', boot);
 
   /* Is this device reachable, by our records as well as the phone's? */
   async function stateHere(){
+    if (!notifyAllowed()) return 'plan';
     if (!supported()) return 'unsupported';
     if (!installed()) return 'install';
     var p = permission();
@@ -4933,14 +4942,22 @@ document.addEventListener('DOMContentLoaded', boot);
     var b = document.getElementById('bellbtn'); if (!b) return;
     b.classList.toggle('on', state === 'on');
     b.classList.toggle('off', state !== 'on' && state !== 'unsupported');
-    b.title = state === 'on' ? 'Notifications are on' : 'Notifications are off \u2014 tap to turn on';
+    b.title = state === 'on' ? 'Notifications are on' : state === 'plan' ? 'Notifications aren\u2019t on your plan' : 'Notifications are off \u2014 tap to turn on';
   }
-  async function refreshBell(){ try { paintBell(await stateHere()); } catch (e) {} }
+  async function refreshBell(){
+    try {
+      var st = await stateHere();
+      // switched off for this member: drop this device's subscription too
+      if (st === 'plan' && supported() && permission() === 'granted'){ try { if (await currentSub()) await disable(); } catch (e) {} }
+      paintBell(st);
+    } catch (e) {}
+  }
 
   var STATUS = {
     on: ['ok', 'On for this device. You can choose exactly what you get below.'],
     off: ['warn', 'Off on this device. Turn them on to get alerts even when The Board is closed.'],
     blocked: ['warn', 'Blocked on this phone. To allow them: Settings \u203a Notifications \u203a The Board \u203a Allow Notifications (on Android: long-press the icon \u203a App info \u203a Notifications). Then come back here.'],
+    plan: ['warn', 'Notifications aren\u2019t part of your plan right now. Ask Jaren to turn them on for you. Your alert log is still here.'],
     install: ['warn', 'Notifications only work in the app saved to your Home Screen. Open The Board from its Home Screen icon.'],
     unsupported: ['warn', 'This browser can\u2019t receive notifications. On an iPhone, update iOS and open The Board from its Home Screen icon.']
   };
@@ -4984,6 +5001,10 @@ document.addEventListener('DOMContentLoaded', boot);
       '<div class="savemsg" id="n-msg"></div>' +
       (st === 'on' ? '<button class="alt" id="n-test">Send me a test</button><button class="alt" id="n-off" style="color:var(--dim)">Turn off on this device</button>' : '') +
       '<button class="close" id="n-close">Done</button></div>';
+    if (st === 'plan') h = '<div class="box" style="margin:24px 0;max-width:420px"><h3>&#128276; Notifications</h3>' +
+      '<div id="lg-wrap">' + logHtml(logList) + '</div>' +
+      '<div class="nstat warn" id="n-stat" style="margin-top:14px">' + esc(STATUS.plan[1]) + '</div>' +
+      '<div class="savemsg" id="n-msg"></div><button class="close" id="n-close">Done</button></div>';
     ovl.innerHTML = h;
     var msg = function(t, bad){ var m = document.getElementById('n-msg'); if (m){ m.textContent = t; m.style.color = bad ? '#ff7a7a' : '#7fd99a'; } };
     document.getElementById('n-close').addEventListener('click', close);
@@ -5034,7 +5055,7 @@ document.addEventListener('DOMContentLoaded', boot);
   /* ── the first-login ask: once per account, never on top of another screen ── */
   var asking = false;
   async function maybeAsk(){
-    if (asking || !installed() || !supported()) return;
+    if (asking || !installed() || !supported() || !notifyAllowed()) return;
     var key = myKey(); if (!key) return;
     asking = true;
     try {

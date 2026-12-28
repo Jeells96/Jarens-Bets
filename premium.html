@@ -491,9 +491,17 @@ const PARAM_ROWS=[
   ['Per-AB probability clamp','12–40%'],
   ['STRONG tier','≥72%'],['LEAN tier','≥66%']
 ];
+/* The owner's devices (Board sign-in as Jaren Eells, or with the owner PIN)
+   already proved who they are: no second PIN. Everyone else is asked. */
+function ownerDevice(){
+  try{const m=JSON.parse(localStorage.getItem('board_member_v3')||'null');if(!m||m.free||!m.code)return false;
+    const n=String(m.name||'').trim().toLowerCase();return (n==='admin'&&String(m.code).trim()===PIN)||n==='jaren eells';}catch(e){return false;}
+}
 async function openSettings(){
-  const p=prompt('Settings PIN:');
-  if(p!==PIN){if(p!=null)alert('Wrong PIN');return;}
+  if(!ownerDevice()){
+    const p=prompt('Settings PIN:');
+    if(p!==PIN){if(p!=null)alert('Wrong PIN');return;}
+  }
   document.getElementById('setmodal').style.display='block';
   const fill=()=>{
     document.getElementById('lockIn').value=Math.round(CONFIG.lock*100);

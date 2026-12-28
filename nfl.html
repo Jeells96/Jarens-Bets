@@ -6143,8 +6143,19 @@ function setVersionLabels() {
   const l = document.getElementById('ver-line-num'); if (l) l.textContent = APP_VERSION;
 }
 
+/* The owner's devices (Board sign-in as Jaren Eells, or with the owner PIN)
+   already proved who they are: settings open without a second PIN. */
+function ownerDevice() {
+  try {
+    const m = JSON.parse(localStorage.getItem('board_member_v3') || 'null');
+    if (!m || m.free || !m.code) return false;
+    const n = String(m.name || '').trim().toLowerCase();
+    return (n === 'admin' && String(m.code).trim() === SETTINGS_PIN) || n === 'jaren eells';
+  } catch (e) { return false; }
+}
 function openSettings() {
   document.getElementById('settings-modal').classList.add('open');
+  if (!state.settings.settingsUnlocked && ownerDevice()) state.settings.settingsUnlocked = true;
   if (state.settings.settingsUnlocked) {
     // Already unlocked this session — go straight to settings
     showUnlockedView();
