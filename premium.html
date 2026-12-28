@@ -17,7 +17,7 @@
 <title>Diamond IQ Premium v3.3</title>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
-<script src="./learner.js?v=4"></script>
+<script src="./learner.js?v=5"></script>
 <style>
 :root{
   --bg:#0B0E14; --card:#131824; --card2:#1A2130; --bdr:#232B3D;
@@ -402,6 +402,15 @@ async function cfgPull(){
       const d=doc.data();
       ['lock','hrLock','gmLock','kbLock','bbbLock','kEdge','bbEdge','tbEdge','gtEdge','phEdge','grEdge'].forEach(k=>{if(typeof d[k]==='number')CONFIG[k]=d[k];});
     }
+    /* Each bet type's proven bar (the weekly Lab picks it on older graded days
+       and keeps it only if it still hits the target on newer ones — see
+       learner.js) replaces the setting while it holds. */
+    try{
+      const b=await withTO(FBH.db.collection('fable_settings').doc('bars').get(),6000);
+      const bars=b.exists&&b.data().data?JSON.parse(b.data().data):{};
+      const KEY={hits:'lock',hr:'hrLock',kB:'kbLock',bbB:'bbbLock',gm:'gmLock'};
+      for(const c in KEY)if(typeof bars[c]==='number')CONFIG[KEY[c]]=bars[c]/100;
+    }catch(e){}
     cfgSave();
   }catch(e){}
 }
@@ -3342,7 +3351,7 @@ async function runLabPrem(){
        run itself — apply only what passed the forward test, revert what didn't. */
     try{
       await pullLabCfgPrem();
-      const auto=(LAB_CFG&&LAB_CFG.auto)||{};
+      const auto0=(LAB_CFG&&LAB_CFG.auto)||{},auto={};LAB_CATS.forEach(c=>{auto[c]=auto0[c]!==false;});// every bet type learns on its own unless turned off
       if(Object.keys(auto).some(k=>auto[k])){
         const cats=Object.assign({},(LAB_CFG&&LAB_CFG.cats)||{});
         const actions=[];
@@ -3388,6 +3397,13 @@ async function runLabPrem(){
       }
     }catch(e){say('edge curve save warn: '+(e&&e.message||e));}
     await withTO(FBH.db.collection('fable_settings').doc('labReport').set({data:JSON.stringify(report),t:new Date().toISOString()}),10000);
+    // proven bars per bet type, on the same graded ratings (as calibrated for locks)
+    try{
+      const bars={};
+      for(const cat of LAB_CATS){const P=pairs[cat]||[];const b=ENG.provenBar(P.map(x=>({m:Math.round(calGrade(cat,x[0])*10)/10,h:!!x[1],d:x[2]})));if(b)bars[cat]=b.bar;}
+      await withTO(FBH.db.collection('fable_settings').doc('bars').set({data:JSON.stringify(bars),t:new Date().toISOString()}),10000);
+      say('proven bars: '+(Object.keys(bars).map(k=>k+' '+bars[k]).join(', ')||'none yet'));
+    }catch(e){say('proven bars warn: '+e.message);}
     say('done — report published ('+totalRatings+' ratings learned from)');
     window.__labDone=true;
     try{parent.postMessage({type:'lab-done',app:'mlb'},'*');}catch(e){}
@@ -3541,7 +3557,7 @@ async function plrnLoad(){
 /* The props bar: the loosest chance cutoff whose graded record reaches the 80% target (85 until one does). */
 function plrnSafeTh(){
   const G=(PLRN.doc&&PLRN.doc.gradedArr)||[];
-  if(PLRN._thN!==G.length){PLRN._thN=G.length;const a=ENG.autoTh(G.filter(g=>g[1]==='s').map(g=>({m:g[2],h:!!g[3]})));PLRN._th=a!=null?a:PLRN_TH.safe;}
+  if(PLRN._thN!==G.length){PLRN._thN=G.length;const b=ENG.provenBar(G.filter(g=>g[1]==='s').map(g=>({m:g[2],h:!!g[3],d:g[0]})));PLRN._th=b?b.bar:PLRN_TH.safe;}
   return PLRN._th;
 }
 function plrnRec(cat){

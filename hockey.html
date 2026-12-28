@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=4"></script>
+<script src="./learner.js?v=5"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -623,7 +623,8 @@ function learnerPass(){
   const pk = ENG.picks(ENG.walk(inst, NLRN_FEATS, 1500));
   const U = ENG.units(pk, function(c){ return c.r.name + ' ' + nlrnPick(c) + ' (DK ' + ENG.fmtPx(c.price) + ')'; });
   for (const x of U) (state.seasonUnits[x.date] = state.seasonUnits[x.date] || []).push(x.u);
-  state.lrnAutoTh = ENG.lrnTh(state.seasonUnits);
+  state.bars = ENG.bars(state.seasonUnits, betCats());
+  state.lrnAutoTh = state.bars.lrnSafe != null ? state.bars.lrnSafe : null;
   const models = ENG.trainAll(inst, NLRN_FEATS, 400);
   state.learner = { t: new Date().toISOString(), models: models, factors: ENG.factorReport(pk, models, NLRN_FEATS, NLRN_WORDS, { dk: 'logit', mdl: 'logit' }),
     inst: inst.length, from: inst[0].date, to: inst[inst.length - 1].date };
@@ -656,7 +657,7 @@ function lrnSectionHtml(ds){
   const pk = live ? learnedTonight(ds, linesById) : [];
   return ENG.sectionHtml({ L: state.learner, title: 'PLAYER PROPS', words: NLRN_WORDS, kindWords: NLRN_KIND_WORDS, loadingModel: state.lrnLoading,
     lists: { safe: pk.map(function(b){ return b.safe; }).filter(Boolean), value: pk.map(function(b){ return b.value; }).filter(Boolean) },
-    rec: catRate, th: { safe: lockTh('lrnSafe'), value: lockTh('lrnValue') }, open: HB.lrnOpen = HB.lrnOpen || {}, live: live, loading: live && !(v && v.date === ds),
+    rec: catRate, th: { safe: catTh('lrnSafe'), value: catTh('lrnValue') }, open: HB.lrnOpen = HB.lrnOpen || {}, live: live, loading: live && !(v && v.date === ds),
     pickText: nlrnPick, accent: '#b48cff', esc: esc, intro: 'Goals, points and assists against DraftKings\u2019 own pre-game price.' });
 }
 
@@ -748,7 +749,12 @@ function dkUnitsFromRecord(rec, proj, snap){
   return units;
 }
 async function seedDkFromFB(){ try { state.dkByDate = await fbListCol(FB_DK); } catch (e) { state.dkByDate = state.dkByDate || {}; } return Object.keys(state.dkByDate || {}).length; }
-function unitQualifies(u){ return u.metric >= lockTh(CAT_META[u.cat].th); }
+/* A bet type's own lock bar: its proven bar (picked on older graded days and
+   still hitting the target on newer ones — see learner.js) when it has one,
+   else the shared setting. Recomputed every grading run. */
+function catBars(){ return state.bars || state.barsSaved || {}; }
+function catTh(cat){ const b = catBars()[cat]; return b != null ? b : lockTh(CAT_META[cat] ? CAT_META[cat].th : cat); }
+function unitQualifies(u){ return u.metric >= catTh(u.cat); }
 function unitHit(u){
   const tk = TOL_KEY_BY_CAT[u.cat];
   if (tk && u.adelta != null) return u.adelta <= hitTol(tk);
@@ -950,7 +956,7 @@ function renderGames(msg){
    lists so the success rate for each bet type is always in view. */
 let CAT_RECORDS = null;
 async function loadCatRecords(){
-  try { const d = await fbRead(FB_NS, 'allTime'); CAT_RECORDS = (d && d.cats) || null; state.lrnThSaved = d && d.lrnTh != null ? d.lrnTh : undefined; } catch (e) {}
+  try { const d = await fbRead(FB_NS, 'allTime'); CAT_RECORDS = (d && d.cats) || null; state.lrnThSaved = d && d.lrnTh != null ? d.lrnTh : undefined; state.barsSaved = (d && d.bars) || null; } catch (e) {}
   try { renderBets(); } catch (e) {}
 }
 function catRate(k){
@@ -1198,7 +1204,7 @@ function renderBets(){
     const all = hbRows(k);
     if (!all.length) continue;
     any = true;
-    const th2 = lockTh(meta.th);
+    const th2 = CAT_META[k] ? catTh(k) : lockTh(meta.th);
     const locks = all.filter(function(r){ return r.grade >= th2; });
     const rate = catRate(k);
     const open = !!HB.open[k];
@@ -1541,14 +1547,15 @@ async function runLab(){
         best[cat] = { weights: w.weights, pct: w.pct, hit: w.hit, n: w.n, insample: true };
       }
     }
-    const th = {}; LAB_CATS.forEach(c => { th[c] = lockTh(CAT_META[c].th); });
+    const th = {}; LAB_CATS.forEach(c => { th[c] = catTh(c); });
     const report = { t: new Date().toISOString(), app: 'nhl', dates: dates.length, tried: GRID.length,
       fwdOK: fwdOK, holdout: hold.length, thresholds: th, defaults: MODEL_DEFAULTS, base: baseAll, best: best };
     /* AUTO-DEPLOY: bet types the Board marked auto are applied/reverted by this
        run itself — apply only what passed the forward test, revert what didn't. */
     try {
       await pullLabCfg();
-      const auto = (LAB_CFG && LAB_CFG.auto) || {};
+      const auto0 = (LAB_CFG && LAB_CFG.auto) || {}, auto = {};
+      LAB_CATS.forEach(c => { auto[c] = auto0[c] !== false; });   // every bet type learns on its own unless turned off
       if (Object.keys(auto).some(k => auto[k])){
         const cats = Object.assign({}, (LAB_CFG && LAB_CFG.cats) || {});
         const actions = [];
@@ -1652,6 +1659,7 @@ async function runCronGrade(){
       }
       if (pruned) clog('retention: pruned ' + pruned + ' pre-season docs');
     } catch (e) {}
+    if (state.seasonUnits && Object.keys(state.seasonUnits).length) state.bars = ENG.bars(state.seasonUnits, betCats());
     const agg = aggregateUnits(flatUnits());
     const entries = Object.keys(agg).filter(k => k !== 'allLocks' && agg[k].n >= 20)
       .map(k => ({ label: agg[k].label, pct: Math.round(100 * agg[k].hit / Math.max(1, agg[k].n)), n: agg[k].n }))
@@ -1665,7 +1673,7 @@ async function runCronGrade(){
         catsOut[k].per100 = Math.round(1000 * pr[k].s / pr[k].n) / 10; catsOut[k].px = ENG.avgLine(pr[k].d, pr[k].n); catsOut[k].pn = pr[k].n;
       }
       entries.forEach(function(e){ for (const k in catsOut) if (catsOut[k].label === e.label && catsOut[k].px != null) e.px = catsOut[k].px; }); })();
-    const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null };
+    const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null, bars: state.bars || {} };
     await fbWrite(FB_NS, 'allTime', summary); // awaited — the verify below must see THIS write
     // verify-don't-trust: read the summary back before claiming success
     const check = await fbRead(FB_NS, 'allTime');
@@ -1687,17 +1695,17 @@ async function runCronGrade(){
           if (!proj) continue;
           const gm = gg.away.ab + '@' + gg.home.ab;
           // gm on every lock, props included — the Board groups by game
-          if (proj.winMetric >= lockTh('winner')) tlocks.push({ cat: 'winner', gm: gm, desc: 'winner ' + proj.winAb, metric: proj.winMetric });
+          if (proj.winMetric >= catTh('winner')) tlocks.push({ cat: 'winner', gm: gm, desc: 'winner ' + proj.winAb, metric: proj.winMetric });
           let tl = null;
           try { tl = await fetchDkLines(gg.id); } catch (e) {}
           if (tl && tl.p1 != null){
             const c = overUnderChance(proj.p1, tl.p1);
-            if (c.conf >= lockTh('dkou')) tlocks.push({ cat: 'dkP1', gm: gm, desc: c.side + ' ' + tl.p1 + ' 1st-period goals (proj ' + proj.p1 + ')', metric: c.conf });
+            if (c.conf >= catTh('dkP1')) tlocks.push({ cat: 'dkP1', gm: gm, desc: c.side + ' ' + tl.p1 + ' 1st-period goals (proj ' + proj.p1 + ')', metric: c.conf });
           }
           if (tl) tlNight[gg.id] = tl;
           for (const pr of (proj.props || [])){
-            if (pr.goalConf >= lockTh('props')) tlocks.push({ cat: 'goal', gm: gm, desc: pr.name + ' (' + pr.ab + ') — anytime goal', metric: pr.goalConf });
-            if (pr.pointConf >= lockTh('props')) tlocks.push({ cat: 'point', gm: gm, desc: pr.name + ' (' + pr.ab + ') — 1+ point', metric: pr.pointConf });
+            if (pr.goalConf >= catTh('goal')) tlocks.push({ cat: 'goal', gm: gm, desc: pr.name + ' (' + pr.ab + ') — anytime goal', metric: pr.goalConf });
+            if (pr.pointConf >= catTh('point')) tlocks.push({ cat: 'point', gm: gm, desc: pr.name + ' (' + pr.ab + ') — 1+ point', metric: pr.pointConf });
           }
         }
       }
@@ -1707,10 +1715,10 @@ async function runCronGrade(){
           const keep = state.slate; state.slate = { date: tdate, games: tgames }; state.lrnTonight = null;
           const lpk = learnedTonight(tdate, tlNight); state.slate = keep; state.lrnTonight = null;
           for (const b of lpk){ const c = b.safe; if (!c) continue; const sc = Math.round(100 * c.ch);
-            if (sc >= lockTh('lrnSafe')) tlocks.push({ cat: 'lrnSafe', gm: c.r.gm, desc: c.r.name + ' — ' + nlrnPick(c) + ' (DK ' + ENG.fmtPx(c.price) + ')', metric: sc }); }
+            if (sc >= catTh('lrnSafe')) tlocks.push({ cat: 'lrnSafe', gm: c.r.gm, desc: c.r.name + ' — ' + nlrnPick(c) + ' (DK ' + ENG.fmtPx(c.price) + ')', metric: sc }); }
         }
       } catch (e){ clog('learned locks skipped: ' + e.message); }
-      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: lockTh('lrnSafe') });  // Super Locks judges props at this same bar
+      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: catTh('lrnSafe'), bars: catBars() });  // Super Locks judges props at this same bar
       clog('published ' + tlocks.length + ' lock(s) to nhl/today for the Board');
     /* CHAMPION vs CHALLENGER: with Lab weights applied, also grade the DEFAULT
        model on everything since they were applied (admin-only, Model Lab tab). */

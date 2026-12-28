@@ -443,7 +443,12 @@ function projectRace(fieldDrivers, prior, trackType){
 }
 
 /* ═══ SECTION: GRADE (stored races vs projections — read-time thresholds) ═══ */
+/* Each bet type's lock bar: its proven bar (picked on older graded races and
+   still hitting the target on newer ones — see learner.js) when it has one,
+   else the shared setting. Recomputed every grading run. */
+function catBars(){ return state.bars || state.barsSaved || {}; }
 function lockTh(key){
+  const pb = catBars()[key]; if (pb != null) return pb;
   const lt = state.settings.lockThresholds || {};
   const v = +lt[key];
   return isFinite(v) && lt[key] !== '' && lt[key] != null ? Math.max(0, Math.min(99, v)) : LOCK_DEFAULTS[key];
@@ -505,6 +510,7 @@ async function regradeAll(onProg){
     }
     graded++;
   }
+  if (typeof ENG !== 'undefined') state.bars = ENG.bars(state.seasonUnits, Object.keys(CAT_META));
   return { graded, unitCount, skipped };
 }
 function flatUnits(){ let out = []; for (const d of Object.keys(state.seasonUnits).sort()) out = out.concat(state.seasonUnits[d]); return out; }
@@ -547,7 +553,7 @@ function todayPT(){ return ptDateStr(new Date()); }
 
 let CAT_RECORDS = null;
 async function loadCatRecords(){
-  try { const d = await fbRead(FB_NS, 'allTime'); CAT_RECORDS = (d && d.cats) || null; } catch (e) {}
+  try { const d = await fbRead(FB_NS, 'allTime'); CAT_RECORDS = (d && d.cats) || null; state.barsSaved = (d && d.bars) || null; } catch (e) {}
   try { if (state.tab === 'bets') renderBets(); } catch (e) {}
 }
 function catRate(k){
@@ -1065,7 +1071,7 @@ async function runCronGrade(){
       .sort((a, b) => b.pct - a.pct).slice(0, 3);
     const catsOut = {};
     for (const k in CAT_META){ const c = agg[k]; if (c && c.n) catsOut[k] = { hit: c.hit, n: c.n, label: c.label }; }
-    const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut };
+    const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut, bars: state.bars || {} };
     await fbWrite(FB_NS, 'allTime', summary);
     const check = await fbRead(FB_NS, 'allTime');
     if (!check || !check.all || check.all.n !== summary.all.n) throw new Error('summary verify failed — wrote n=' + summary.all.n + ' but read back ' + JSON.stringify(check && check.all));
@@ -1087,7 +1093,7 @@ async function runCronGrade(){
         }
         for (const m of P.h2h){ if (m.p * 100 >= lockTh('h2h')) tlocks.push({ cat: 'h2h', gm: raceName, desc: m.aName + ' finishes ahead of ' + m.bName, metric: Math.round(m.p * 100) }); }
       }
-      await fbWrite(FB_NS, 'today', { date: todayPT(), locks: tlocks });
+      await fbWrite(FB_NS, 'today', { date: todayPT(), locks: tlocks, bars: catBars() });
       clog('published ' + tlocks.length + ' lock(s) to nascar/today');
     } catch (e){ clog('today-locks publish warn: ' + (e && e.message || e)); }
     /* CHAMPION vs CHALLENGER: while Lab weights are applied, keep grading the
@@ -1228,7 +1234,8 @@ async function runLab(){
        run itself — apply only what passed the forward test, revert what didn't. */
     try {
       await pullLabCfg();
-      const auto = (LAB_CFG && LAB_CFG.auto) || {};
+      const auto0 = (LAB_CFG && LAB_CFG.auto) || {}, auto = {};
+      LAB_CATS.forEach(c => { auto[c] = auto0[c] !== false; });   // every bet type learns on its own unless turned off
       if (Object.keys(auto).some(k => auto[k])){
         const cats = Object.assign({}, (LAB_CFG && LAB_CFG.cats) || {});
         const actions = [];
@@ -1280,6 +1287,7 @@ async function runLab(){
 })();
 </script>
 
+<script src="./learner.js?v=5"></script>
 <script>window.__APPKEY='nascar';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════

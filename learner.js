@@ -153,12 +153,45 @@ ENG.autoTh = function(pool, target, minN){
   }
   return best;
 };
-/* From graded units by date: the props bar, or null when no cutoff reaches the target. */
-ENG.lrnTh = function(unitsByDate){
-  const pool = [];
-  for (const d in unitsByDate) for (const u of unitsByDate[d] || []) if (u && u.cat === 'lrnSafe' && u.metric != null && u.hit != null) pool.push({ m: u.metric, h: !!u.hit });
-  return ENG.autoTh(pool);
+/* PROVEN BARS — how every bet type gets more accurate on its own.
+   A bar is picked on the older 70% of graded days, then must still hit the
+   target on the newest 30% it never saw. Only a bar that passes is used, so a
+   lucky stretch can't set a bar that won't hold up. Every grading run
+   recomputes it from the season so far: as more days are graded and the
+   models improve, bars appear, tighten or loosen by themselves.
+   pool: [{ m: metric, h: hit, d: date or week label }] -> { bar, hit, n } | null */
+ENG.FWD_MIN = 15;
+ENG.provenBar = function(pool, target, minN){
+  target = target || ENG.TARGET; minN = minN || ENG.MIN_N;
+  const ds = [...new Set(pool.map(x => x.d))].sort();
+  if (ds.length < 10) return null;
+  const cut = ds[Math.floor(ds.length * 0.7)], old = pool.filter(x => x.d < cut);
+  // A bar that falls short on the newer days gets stricter (picked for a
+  // higher target on the older ones) — it never gets looser.
+  for (const margin of [0, 2, 4]){
+    const bar = ENG.autoTh(old, target + margin, minN);
+    if (bar == null) return null;
+    const fwd = pool.filter(x => x.d >= cut && x.m >= bar);
+    if (fwd.length < ENG.FWD_MIN) return null;
+    if (100 * fwd.filter(x => x.h).length / fwd.length < target) continue;
+    const all = pool.filter(x => x.m >= bar);
+    return { bar, hit: all.filter(x => x.h).length, n: all.length };
+  }
+  return null;
 };
+/* Every bet type's proven bar from graded units by date: { cat: bar }. */
+ENG.bars = function(unitsByDate, cats){
+  const by = {};
+  for (const d in unitsByDate) for (const u of unitsByDate[d] || []){
+    if (!u || u.metric == null || u.hit == null || (cats && cats.indexOf(u.cat) < 0)) continue;
+    (by[u.cat] = by[u.cat] || []).push({ m: u.metric, h: !!u.hit, d });
+  }
+  const out = {};
+  for (const c in by){ const b = ENG.provenBar(by[c]); if (b) out[c] = b.bar; }
+  return out;
+};
+/* The props bar: lrnSafe's proven bar, or null when none holds up. */
+ENG.lrnTh = function(unitsByDate){ const b = ENG.bars(unitsByDate, ['lrnSafe']).lrnSafe; return b != null ? b : null; };
 ENG.isOwner = function(){
   try { const m = JSON.parse(localStorage.getItem('board_member_v3') || 'null'); const n = String((m && m.name) || '').trim().toLowerCase(); return n === 'admin' || n === 'jaren eells'; } catch (e){ return false; }
 };

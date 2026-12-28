@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=4"></script>
+<script src="./learner.js?v=5"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -494,7 +494,13 @@ function hitTol(key){
   const v = +ht[key];
   return isFinite(v) && ht[key] !== '' && ht[key] != null && v > 0 ? Math.min(50, v) : TOL_DEFAULTS[key];
 }
-function unitQualifies(u){ return u.metric >= lockTh(CAT_META[u.cat].th); }
+/* A bet type's own lock bar: its proven bar (picked on older graded days and
+   still hitting the target on newer ones — see learner.js) when it has one,
+   else the shared setting. Recomputed every grading run, so bars follow how
+   each bet type is actually doing. */
+function catBars(){ return state.bars || (CAT_RECORDS && CAT_RECORDS.bars) || {}; }
+function catTh(cat){ const b = catBars()[cat]; return b != null ? b : lockTh(CAT_META[cat] ? CAT_META[cat].th : cat); }
+function unitQualifies(u){ return u.metric >= catTh(u.cat); }
 /* Category labels carry a "\u00b1T" placeholder; T is whichever tolerance that
    category is graded at, so it reads "Player Blocks \u00b11" instead of a
    letter nobody can decode. */
@@ -1343,7 +1349,7 @@ function propsHtml(proj, recData, gid){
     for (const p of rows){
       const L = lines && lines[p.pid] ? lines[p.pid][stat] : undefined;
       const lean = dkPropLean(p, L);
-      const lock = !!lean && lean.conf >= lockTh('dkprops');
+      const lock = !!lean && lean.conf >= catTh(DKP_CAT[stat]);
       const act = actualFor(recData, p.pid, stat);
       const delta = act != null ? act - p.proj : null;
       const won = lean && act != null && act !== L ? (lean.side === 'OVER' ? act > L : act < L) : null;
@@ -1386,9 +1392,9 @@ function betRowsForSearch(q){
     const hay = (g.away.abbr + ' ' + g.away.name + ' ' + g.home.abbr + ' ' + g.home.name).toLowerCase();
     const teamHit = hay.indexOf(q) !== -1;
     if (teamHit){
-      out.push({ gid: gid, txt: label + ' \u2014 Winner: ' + proj.winAb, conf: proj.winMetric, lock: proj.winMetric >= lockTh('winner') });
+      out.push({ gid: gid, txt: label + ' \u2014 Winner: ' + proj.winAb, conf: proj.winMetric, lock: proj.winMetric >= catTh('winner') });
       const dkg = state.dkOdds && state.dkOdds.games && state.dkOdds.games[label];
-      if (dkg && dkg.total != null){ const tc = sideChance(proj.total, dkg.total, proj.sigTotal || SIGMA_TOTAL_PRIOR); out.push({ gid: gid, txt: label + ' \u2014 ' + tc.side + ' ' + dkg.total + ' (proj ' + proj.total + ')', conf: tc.conf, lock: tc.conf >= lockTh('dk') }); }
+      if (dkg && dkg.total != null){ const tc = sideChance(proj.total, dkg.total, proj.sigTotal || SIGMA_TOTAL_PRIOR); out.push({ gid: gid, txt: label + ' \u2014 ' + tc.side + ' ' + dkg.total + ' (proj ' + proj.total + ')', conf: tc.conf, lock: tc.conf >= catTh('dkTotal') }); }
     }
     const lines = dkLinesFor(g);
     for (const p of proj.props){
@@ -1398,7 +1404,7 @@ function betRowsForSearch(q){
       out.push({
         gid: gid, inj: p.inj,
         txt: label + ' \u2014 ' + p.name + ' ' + lean.side + ' ' + lean.line + ' ' + DKP_WORD[p.stat] + ' (proj ' + p.proj + ')',
-        conf: lean.conf, lock: lean.conf >= lockTh('dkprops')
+        conf: lean.conf, lock: lean.conf >= catTh(DKP_CAT[p.stat])
       });
     }
   }
@@ -1669,14 +1675,15 @@ async function runLab(){
         best[cat] = { weights: w.weights, pct: w.pct, hit: w.hit, n: w.n, insample: true };
       }
     }
-    const th = {}; LAB_CATS.forEach(function(c){ th[c] = lockTh(CAT_META[c].th); });
+    const th = {}; LAB_CATS.forEach(function(c){ th[c] = catTh(c); });
     const report = { t: new Date().toISOString(), app: 'nba', dates: dates.length, tried: GRID.length,
       fwdOK: fwdOK, holdout: hold.length, thresholds: th, defaults: MODEL_DEFAULTS, base: baseAll, best: best };
     /* AUTO-DEPLOY: bet types the Board marked auto are applied/reverted by this
        run itself — apply only what passed the forward test, revert what didn't. */
     try {
       await pullLabCfg();
-      const auto = (LAB_CFG && LAB_CFG.auto) || {};
+      const auto0 = (LAB_CFG && LAB_CFG.auto) || {}, auto = {};
+      LAB_CATS.forEach(c => { auto[c] = auto0[c] !== false; });   // every bet type learns on its own unless turned off
       if (Object.keys(auto).some(k => auto[k])){
         const cats = Object.assign({}, (LAB_CFG && LAB_CFG.cats) || {});
         const actions = [];
@@ -1819,30 +1826,30 @@ async function runCronGrade(){
         const gm = g.away.abbr + '@' + g.home.abbr;
         // gm rides along on EVERY lock (props included) so the Board can show a
         // game and everything bet on it in one place
-        if (proj.winMetric >= lockTh('winner')) tlocks.push({ cat: 'winner', gm: gm, desc: 'winner ' + proj.winAb, metric: proj.winMetric });
+        if (proj.winMetric >= catTh('winner')) tlocks.push({ cat: 'winner', gm: gm, desc: 'winner ' + proj.winAb, metric: proj.winMetric });
         let plines = null;
         try { plines = await fetchDkProps(g.id); } catch (e) {}
         for (const sd of [[g.away, proj.awayPts], [g.home, proj.homePts]]){
           const tl = plines && plines['team:' + sd[0].id];
           if (!tl) continue;
           const c = sideChance(sd[1], tl.pts, proj.sigTeam || SIGMA_TEAMPTS_PRIOR);
-          if (c.conf >= lockTh('dkprops')) tlocks.push({ cat: 'dkTeamPts', gm: gm, desc: sd[0].abbr + ' ' + c.side + ' ' + tl.pts + ' team points (proj ' + sd[1] + ')', metric: c.conf });
+          if (c.conf >= catTh('dkTeamPts')) tlocks.push({ cat: 'dkTeamPts', gm: gm, desc: sd[0].abbr + ' ' + c.side + ' ' + tl.pts + ' team points (proj ' + sd[1] + ')', metric: c.conf });
         }
         for (const p of (proj.props || [])){
           const lean = dkPropLean(p, plines && plines[p.pid] && plines[p.pid][p.stat]);
-          if (lean && lean.conf >= lockTh('dkprops')) tlocks.push({ cat: DKP_CAT[p.stat], gm: gm, desc: p.name + ' ' + lean.side + ' ' + lean.line + ' ' + DKP_WORD[p.stat] + ' (proj ' + p.proj + ')', metric: lean.conf });
+          if (lean && lean.conf >= catTh(DKP_CAT[p.stat])) tlocks.push({ cat: DKP_CAT[p.stat], gm: gm, desc: p.name + ' ' + lean.side + ' ' + lean.line + ' ' + DKP_WORD[p.stat] + ' (proj ' + p.proj + ')', metric: lean.conf });
         }
         // Learned player props (models retrained earlier in this run)
         try {
           for (const b of learnedFor(g, plines, tdate)){
             const sc = b.safe ? Math.round(100 * b.safe.ch) : -1, ve = b.value ? Math.round(100 * b.value.edge) : -1;
-            if (sc >= lockTh('lrnSafe')) tlocks.push({ cat: 'lrnSafe', gm: gm, desc: LRN.desc(b.safe, 'safe'), metric: sc });
-            if (ve >= lockTh('lrnValue')) tlocks.push({ cat: 'lrnValue', gm: gm, desc: LRN.desc(b.value, 'value'), metric: ve });
+            if (sc >= catTh('lrnSafe')) tlocks.push({ cat: 'lrnSafe', gm: gm, desc: LRN.desc(b.safe, 'safe'), metric: sc });
+            if (ve >= catTh('lrnValue')) tlocks.push({ cat: 'lrnValue', gm: gm, desc: LRN.desc(b.value, 'value'), metric: ve });
           }
         } catch (e){ clog('learned picks warn: ' + e.message); }
         await sleep(60);
       }
-      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: lockTh('lrnSafe') });  // Super Locks judges props at this same bar
+      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: catTh('lrnSafe'), bars: catBars() });  // Super Locks judges props at this same bar
       clog('published ' + tlocks.length + ' lock(s) to nba/today for the Board');
     } catch (e){ clog('today-locks publish warn: ' + (e && e.message || e)); }
     /* CHAMPION vs CHALLENGER: with Lab weights applied, also grade the DEFAULT
@@ -2410,7 +2417,8 @@ function learnerPass(byDate){
   const pk = LRN.picks(LRN.walk(inst));
   const U = LRN.units(pk);
   for (const x of U) (state.seasonUnits[x.date] = state.seasonUnits[x.date] || []).push(x.u);
-  state.lrnAutoTh = ENG.lrnTh(state.seasonUnits);
+  state.bars = ENG.bars(state.seasonUnits, betCats());
+  state.lrnAutoTh = state.bars.lrnSafe != null ? state.bars.lrnSafe : null;
   const models = LRN.trainAll(inst);
   state.learner = { t: new Date().toISOString(), models: models, factors: LRN.factorReport(pk, models),
     inst: inst.length, from: inst[0].date, to: inst[inst.length - 1].date };
@@ -2543,6 +2551,7 @@ async function pullSharedLockCfg(){
 }
 
 function saveGateSummary(){
+  if (state.seasonUnits && Object.keys(state.seasonUnits).length) state.bars = ENG.bars(state.seasonUnits, betCats());
   const agg = aggregateUnits(flatUnits());
   const top = sortedCatEntries(agg)
     .filter(function(e){ return e[0] !== 'allLocks' && e[1].n >= 20; })
@@ -2562,7 +2571,7 @@ function saveGateSummary(){
     delete c.dec;
   }
   top.forEach(function(e){ for (const k in cats) if (agg[k] && agg[k].label === e.label && cats[k].px != null) e.px = cats[k].px; });
-  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null };
+  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null, bars: state.bars || {} };
   try { localStorage.setItem('hiq_gate', JSON.stringify(summary)); } catch (e) {}
   if (fbReady()){ fbWrite(FB_NS, 'allTime', summary).catch(function(){}); }
   return summary;
@@ -2885,7 +2894,7 @@ function renderGames(){
       mark = won ? ' <span class="gmark y">\u2713</span>' : ' <span class="gmark n">\u2717</span>';
     }
     const pline = proj
-      ? '<div class="small" style="margin-top:2px;color:var(--accent2)">' + proj.awayPts + '\u2013' + proj.homePts + ' \u00b7 ' + esc(proj.winAb) + ' ' + proj.winMetric + '%' + (proj.winMetric >= lockTh('winner') ? ' \ud83d\udd12' : '') + mark + '</div>'
+      ? '<div class="small" style="margin-top:2px;color:var(--accent2)">' + proj.awayPts + '\u2013' + proj.homePts + ' \u00b7 ' + esc(proj.winAb) + ' ' + proj.winMetric + '%' + (proj.winMetric >= catTh('winner') ? ' \ud83d\udd12' : '') + mark + '</div>'
       : '';
     return '<div class="game" data-gid="' + esc(g.id) + '">' +
       '<div><div class="teams">' + esc(g.away.abbr) + ' @ ' + esc(g.home.abbr) + '</div>' +
@@ -3001,7 +3010,7 @@ function renderGameDetail(id, summary){
     html += '<div class="card"><h2>Projection</h2><div class="muted small">Not enough history before ' + esc(slateD) +
       ' (needs \u226540 team-games). Cloud sync runs automatically on open \u2014 if this persists, the autopilot hasn\u2019t built the season yet (run it once), or tap <b>Facts \u2192 Update</b> to build here. Loading a slate alone doesn\u2019t store box scores.</div></div>';
   } else {
-    const lockW = proj.winMetric >= lockTh('winner');
+    const lockW = proj.winMetric >= catTh('winner');
     html += '<div class="card"><h2>Projection \u00b7 walk-forward (only games before ' + esc(slateD) + ')</h2>' +
       '<div style="font-size:22px;font-weight:800;margin:4px 0">' + esc(g.away.abbr) + ' ' + proj.awayPts + ' \u2014 ' + proj.homePts + ' ' + esc(g.home.abbr) + '</div>' +
       '<div class="small">Winner: <b>' + esc(proj.winAb) + '</b> <span class="' + (lockW ? 'lock' : 'muted') + '">' + proj.winMetric + '%' + (lockW ? ' \ud83d\udd12' : '') + '</span>' +
@@ -3057,7 +3066,7 @@ function lrnSectionHtml(ds){
     }
   }
   return ENG.sectionHtml({ L: L && L.models ? L : null, loadingModel: state.lrnLoading, lists: lists, rec: catRate,
-    th: { safe: lockTh('lrnSafe'), value: lockTh('lrnValue') }, open: NB.lrn, live: live,
+    th: { safe: catTh('lrnSafe'), value: catTh('lrnValue') }, open: NB.lrn, live: live,
     loading: !!(state.dkpView && state.dkpView.loading),
     pickText: function(c){ return (c.over ? 'OVER ' : 'UNDER ') + c.r.line + ' ' + LRN.WD[c.r.stat]; },
     accent: '#b48cff', esc: esc });
@@ -3311,7 +3320,7 @@ function renderBets(){
     const all = nbRows(k);
     if (!all.length) continue;
     any = true;
-    const th = lockTh(meta.th);
+    const th = CAT_META[k] ? catTh(k) : lockTh(meta.th);
     const locks = all.filter(function(r){ return r.grade >= th; });
     const rate = catRate(k);
     const open = !!NB.open[k];

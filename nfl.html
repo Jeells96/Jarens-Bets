@@ -1547,7 +1547,8 @@ async function runLab() {
        run itself — apply only what passed the forward test, revert what didn't. */
     try {
       await pullLabCfg();
-      const auto = (LAB_CFG && LAB_CFG.auto) || {};
+      const auto0 = (LAB_CFG && LAB_CFG.auto) || {}, auto = {};
+      LAB_CATS.forEach(c => { auto[c] = auto0[c] !== false; });   // every bet type learns on its own unless turned off
       if (Object.keys(auto).some(k => auto[k])){
         const cats = Object.assign({}, (LAB_CFG && LAB_CFG.cats) || {});
         const actions = [];
@@ -3668,7 +3669,7 @@ function buildBetSearchResults(query) {
   if (!matches.length) return '<div class="gb-empty">No bets match "' + escapeHtml(query) + '".</div>';
   return matches.map(r => {
     const gr = Math.round(calGrade(r.cat, r.conf));
-    const isLock = gr >= lockTh('dkou');
+    const isLock = gr >= catTh(r.cat);
     const done = r.completed && r.actual != null;
     const actualCell = done
       ? '<div class="prop-actual ' + (r.hit === true ? 'hit' : r.hit === false ? 'miss' : 'na') + '"><span class="cell-lbl">act</span>' + r.actual + '</div>'
@@ -3766,9 +3767,9 @@ function renderGameCard(g) {
   if (g.completed) {
     const actualWinner = g.home.score > g.away.score ? 'home' : (g.away.score > g.home.score ? 'away' : 'tie');
     const correct = actualWinner !== 'tie' && proj.projWinner === actualWinner;
-    winBadge = '<span class="winner-tag ' + (correct ? 'correct' : 'wrong') + (winProbPct >= lockTh('winner') ? ' is-lock-tag' : '') + '">pick ' + escapeHtml(projWinAbbr) + ' ' + winProbPct.toFixed(0) + '%' + (correct ? ' ✓' : ' ✗') + '</span>';
+    winBadge = '<span class="winner-tag ' + (correct ? 'correct' : 'wrong') + (winProbPct >= catTh('winner') ? ' is-lock-tag' : '') + '">pick ' + escapeHtml(projWinAbbr) + ' ' + winProbPct.toFixed(0) + '%' + (correct ? ' ✓' : ' ✗') + '</span>';
   } else {
-    winBadge = '<span class="winner-tag' + (winProbPct >= lockTh('winner') ? ' is-lock-tag' : '') + '">pick ' + escapeHtml(projWinAbbr) + ' ' + winProbPct.toFixed(0) + '%</span>';
+    winBadge = '<span class="winner-tag' + (winProbPct >= catTh('winner') ? ' is-lock-tag' : '') + '">pick ' + escapeHtml(projWinAbbr) + ' ' + winProbPct.toFixed(0) + '%</span>';
     winClass = 'win-proj';
   }
 
@@ -4052,7 +4053,7 @@ function renderPropsSection(g, proj, isOpen, expanded) {
           const dkL = dlG && dlG.players && dlG.players[String(p.id)] ? dlG.players[String(p.id)][stat] : null;
           const ou = dkL != null && projYds > 0 ? ouCall(projYds, dkL, pc.sigma, g.completed ? null : inj) : null;
           const hit = ou && g.completed ? ouResult(ou.lean, actual, dkL) : null;
-          const ouLock = !!ou && calGrade(DK_YDS_CAT[stat], ou.conf) >= lockTh('dkou');
+          const ouLock = !!ou && calGrade(DK_YDS_CAT[stat], ou.conf) >= catTh(DK_YDS_CAT[stat]);
           const rowKey = 'pp-' + pos + '-' + p.id + '-' + stat;
           const isRowOpen = !!expanded[rowKey];
           const baseKey = stat + 'Yds';
@@ -4162,7 +4163,7 @@ function renderTDSection(g, proj, isOpen, expanded) {
     '</div>';
 
   const rows = candidates.map(c => {
-    const tier = c._td.prob >= lockTh('anytimeTd') ? 'high' : c._td.prob >= 35 ? 'med' : 'low';
+    const tier = c._td.prob >= catTh('anytimeTd') ? 'high' : c._td.prob >= 35 ? 'med' : 'low';
     const result = !g.completed ? '<span class="td-result na">—</span>'
       : c._scored ? '<span class="td-result yes">✓ TD</span>' : '<span class="td-result no">no</span>';
     const rowKey = 'td-' + c.id;
@@ -4170,7 +4171,7 @@ function renderTDSection(g, proj, isOpen, expanded) {
     const oppAbbr = c.team === g.away.id ? g.home.abbr : g.away.abbr;
 
     return '' +
-      '<div class="td-row ' + (isRowOpen ? 'expanded' : '') + (c._td.prob >= lockTh('anytimeTd') ? ' is-lock-hl' : '') + '" data-rowkey="' + rowKey + '">' +
+      '<div class="td-row ' + (isRowOpen ? 'expanded' : '') + (c._td.prob >= catTh('anytimeTd') ? ' is-lock-hl' : '') + '" data-rowkey="' + rowKey + '">' +
         '<span class="pos-tag pos-' + c.position + '">' + c.position + '</span>' +
         '<div class="prop-name">' + escapeHtml(c.name) + '<span class="prop-team">' + escapeHtml(c.abbr) + (!g.completed && c._inj === 'questionable' ? ' <span class="inj-tag">Q</span>' : '') + '</span></div>' +
         '<span class="td-conf-dot td-conf-' + tier + '"></span>' +
@@ -4194,7 +4195,7 @@ function renderTDSection(g, proj, isOpen, expanded) {
             'base = rush/rec volume from blended (this season + prior) per-game stats<br>' +
             'QB passing TDs are excluded — QBs only qualify via rushing<br>' +
             'defAdj uses opp rush-D (RB/QB) or pass-D (WR/TE)<br>' +
-            '"Lock" tier: ≥' + lockTh('anytimeTd') + '%' +
+            '"Lock" tier: ≥' + catTh('anytimeTd') + '%' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -4440,7 +4441,7 @@ const CAT_META = {
 };
 function betCatKeys() { return Object.keys(CAT_META).filter(k => !CAT_META[k].hide); }
 function catDesc(k) {
-  const t = lockTh(CAT_META[k].th);
+  const t = catTh(k);
   const gate = t > 0 ? ' · locks ≥' + t + '%' : ' · all graded';
   if (k === 'winner') return 'Projected winner correct' + gate;
   if (k === 'anytimeTd') return 'Scored a rush/rec TD (never passing)' + gate;
@@ -4557,8 +4558,22 @@ function findToleranceForTarget(tolKey, targetPct) {
 // Every category whose bet only exists because DraftKings posted a line.
 // The Board's master DK switch hides all of them together.
 function isDkCat(k) { return /^dk/.test(k) || k === 'playerRecCnt' || k === 'playerPassTd'; }
+/* A bet type's own lock bar: its proven bar (picked on older graded weeks and
+   still hitting the target on newer ones — see learner.js) when it has one,
+   else the shared setting. Recomputed every grading run from the season. */
+function catBars() { return state.bars || state.barsSaved || {}; }
+function catTh(cat) { const b = catBars()[cat]; return b != null ? b : lockTh(CAT_META[cat] ? CAT_META[cat].th : cat); }
+function computeBars() {
+  const ss = state.seasonScan;
+  if (!ss || typeof ENG === 'undefined') return state.bars;
+  const byWeek = {};
+  for (const w of ss.weeks) byWeek[String(w.week).padStart(2, '0')] = (w.units || []).filter(u => u.metric != null && u.hit != null && CAT_META[u.cat] && !CAT_META[u.cat].hide)
+    .map(u => ({ cat: u.cat, metric: Math.round(calGrade(u.cat, u.metric)), hit: u.hit }));
+  state.bars = ENG.bars(byWeek);
+  return state.bars;
+}
 function unitQualifies(u) {
-  return calGrade(u.cat, u.metric) >= lockTh(CAT_META[u.cat].th);
+  return calGrade(u.cat, u.metric) >= catTh(u.cat);
 }
 // Which tolerance governs a category ('pts' | 'yds' | null for binary bets)
 const TOL_KEY_BY_CAT = {
@@ -4894,8 +4909,10 @@ async function scanFullSeason() {
     weeks: weekResults,
     weeksWithGames: weekResults.filter(w => w.games > 0).length,
   };
+  computeBars();
   // Whole-season summary at current thresholds
   syncSeasonSummary(seasonScanAggregate());
+  if (state.bars && state.settings.accSyncEnabled) fsSetDoc('accuracy/bars', { bars: JSON.stringify(state.bars), t: Date.now() }).catch(() => {});
   state.seasonScanLoading = false;
   state.seasonScanProgress = '';
   render();
@@ -4907,7 +4924,7 @@ let _ssAggMemo = { key: null, val: null };
 function seasonScanAggregate() {
   const ss = state.seasonScan;
   if (!ss) return null;
-  const key = ss.season + ':' + ss.weeks.length + ':' + JSON.stringify((state.settings && state.settings.lockThresholds) || {}) + ':' + JSON.stringify((state.settings && state.settings.hitTol) || {});
+  const key = ss.season + ':' + ss.weeks.length + ':' + JSON.stringify((state.settings && state.settings.lockThresholds) || {}) + ':' + JSON.stringify((state.settings && state.settings.hitTol) || {}) + ':' + JSON.stringify(catBars());
   if (_ssAggMemo.key === key) return _ssAggMemo.val;
   const allUnits = [];
   for (const w of ss.weeks) for (const u of w.units) allUnits.push(u);
@@ -5032,6 +5049,8 @@ async function pullSharedLockCfg() {
     if (d.lockThresholds) state.settings.lockThresholds = Object.assign({}, state.settings.lockThresholds, d.lockThresholds);
     if (d.hitTol) state.settings.hitTol = Object.assign({}, state.settings.hitTol, d.hitTol);
     logEvent('info', 'sync', 'shared lock config applied');
+    // each bet type's proven bar, as the last grading run published it
+    try { const rb = await fetch(FS_BASE + '/accuracy/bars?key=' + FIREBASE.apiKey, { cache: 'no-store' }); if (rb.ok){ const b = fsDecodeDoc(await rb.json()) || {}; state.barsSaved = b.bars ? JSON.parse(b.bars) : null; } } catch (e) {}
     return true;
   } catch (e) { return false; }
 }
@@ -5045,6 +5064,9 @@ async function syncSeasonSummary(ss) {
       cats: catsToPlain(ss.cats),
     });
     logEvent('info', 'sync', 'season summary → Firebase (' + ss.cumN + ' graded)');
+    // The Board's one-read summary: each bet type's record at its own bar, and the bars
+    const plain = catsToPlain(ss.cats); delete plain.allLocks;
+    await fsSetDoc('gridline/allTime', { data: JSON.stringify({ t: new Date().toISOString(), season: state.season, cats: plain, bars: catBars() }) });
   } catch (e) {
     logEvent('warn', 'sync', 'summary write failed: ' + e.message);
   }
@@ -6075,7 +6097,8 @@ function renderGameBets(main) {
       continue;
     }
     const th = lockTh(meta.th);
-    const locks = all.filter(r => r.grade >= th);
+    const rowTh = r => { const c = String(r.tok || '').split('|')[0]; return CAT_META[c] ? catTh(c) : th; };
+    const locks = all.filter(r => r.grade >= rowTh(r));
     const rate = gbRate(meta.rateKeys);
     const open = !!GB.open[k];
     html += '<div class="bcard" style="padding:12px 13px">' +
@@ -6696,12 +6719,12 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
             const pickProb = Math.round(calGrade('winner', Math.max(proj.winProbHome, 1 - proj.winProbHome) * 100));
             const pickAb = proj.projWinner === 'home' ? g.home.abbr : g.away.abbr;
             const gmTag = gm + dayTag;
-            if (pickProb >= lockTh('winner')) tlocks.push({ cat: 'winner', gm: gmTag, desc: 'winner ' + pickAb, metric: pickProb });
+            if (pickProb >= catTh('winner')) tlocks.push({ cat: 'winner', gm: gmTag, desc: 'winner ' + pickAb, metric: pickProb });
             // Points/yards — only as OVER/UNDER of DraftKings' real line
             for (const r of lineBetsNow) {
               if (String(r.gameId) !== String(g.id)) continue;
               const gr = Math.round(calGrade(r.cat, r.conf));
-              if (gr >= lockTh('dkou')) tlocks.push({ cat: r.cat, gm: gmTag, desc: lineBetDesc(r), metric: gr });
+              if (gr >= catTh(r.cat)) tlocks.push({ cat: r.cat, gm: gmTag, desc: lineBetDesc(r), metric: gr });
             }
             // ATS — only when a REAL DraftKings spread is stored for this game
             const dkHS = dkHomeSpreadFor(g);
@@ -6709,11 +6732,11 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
               const pHomeSL = normCdf(((proj.homePts - proj.awayPts) + dkHS) / MARGIN_SIGMA);
               const pickHomeSL = pHomeSL >= 0.5;
               const atsProb = Math.round(calGrade('dkSpread', Math.max(pHomeSL, 1 - pHomeSL) * 100));
-              if (atsProb >= lockTh('dk')) tlocks.push({ cat: 'dkSpread', gm: gmTag, desc: (pickHomeSL ? g.home.abbr : g.away.abbr) + ' ' + fmtSigned(pickHomeSL ? dkHS : -dkHS, 1) + ' covers (DK spread)', metric: atsProb });
+              if (atsProb >= catTh('dkSpread')) tlocks.push({ cat: 'dkSpread', gm: gmTag, desc: (pickHomeSL ? g.home.abbr : g.away.abbr) + ' ' + fmtSigned(pickHomeSL ? dkHS : -dkHS, 1) + ' covers (DK spread)', metric: atsProb });
             }
           }
         }
-        await fsSetDoc('gridline/todayLocks', { date: ptToday, locks: JSON.stringify(tlocks), t: Date.now() });
+        await fsSetDoc('gridline/todayLocks', { date: ptToday, locks: JSON.stringify(tlocks), bars: JSON.stringify(catBars()), t: Date.now() });
         console.log('[nfl] published ' + tlocks.length + ' lock(s) to gridline/todayLocks' +
           (skippedEarly ? ' (' + skippedEarly + ' game(s) held back — injuries/weather not posted yet)' : ''));
       } catch (e) { console.log('[nfl] today-locks publish warn: ' + (e && e.message || e)); }
@@ -6800,6 +6823,7 @@ if (new URLSearchParams(location.search).get('cron') === 'dk') {
 setTimeout(() => { loadRemoteDKOdds(); loadRemoteDKStatus(); pullSharedLockCfg().then(ok => { if (ok && state.activeTab === 'facts') render(); }); pullLabCfg().then(ok => { if (ok) render(); }); if (!new URLSearchParams(location.search).get('cron')) loadFirebaseAccuracy(); }, 600);
 </script>
 
+<script src="./learner.js?v=5"></script>
 <script>window.__APPKEY='nfl';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════

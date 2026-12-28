@@ -10,6 +10,7 @@
 
 const { chromium } = require('playwright');
 const { relayEspn } = require('./espn_relay');
+const { attachFsCache } = require('./fs_cache');
 
 const BASE = 'https://jeells96.github.io/Jarens-Bets/';
 const APPS = [
@@ -30,6 +31,7 @@ const APPS = [
     console.log('\n=== ' + app.name + ' (Model Lab) ===\n    ' + url);
     const context = await browser.newContext();
     const espn = await relayEspn(context); // ESPN refuses GitHub's servers; Cloudflare relays it
+    const fsc = await attachFsCache(context, (m) => console.log('    ' + m)); // stored history from disk, not Firestore reads
     const page = await context.newPage();
     page.on('console', (msg) => {
       const t = msg.text();

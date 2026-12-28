@@ -522,7 +522,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-29b';
+var BOARD_BUILD = '2026-12-29c';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -2408,7 +2408,7 @@ function labCatRowHtml(app, cat, rep, cfg){
   } else if (best) {
     fwdRows = '<div class="row" style="margin:2px 0"><span class="hint" style="flex:1">' + (best.note ? 'with re-scored (calibrated) grades' : 'best tuned weighting') + ' <b style="color:#ffb454">(in-sample — not forward-tested yet, season too short)</b></span><span>' + fmt(best) + ' ' + delta + '</span></div>';
   }
-  var autoOn = !!(cfg && cfg.auto && cfg.auto[cat]);
+  var autoOn = !(cfg && cfg.auto && cfg.auto[cat] === false);   // on unless turned off
   return '<div style="border:1px solid var(--hair2);border-radius:9px;padding:9px;margin-bottom:8px">' +
     '<div class="row" style="margin-bottom:4px;gap:10px"><span class="lbl" style="font-size:13.5px;flex:1">' + esc(app.cats[cat]) + '</span>' +
       '<label class="hint" style="display:flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap' + (autoOn ? ';color:#7fd99a;font-weight:700' : '') + '" title="Auto-deploy: every Lab run decides this bet type by itself — applies the tuned version when it passes the forward test, reverts to default when it stops passing"><input type="checkbox" class="lab-auto" data-ns="' + app.ns + '" data-cat="' + cat + '"' + (autoOn ? ' checked' : '') + ' style="width:auto;margin:0">auto</label>' +
@@ -2543,7 +2543,7 @@ function labRenderBody(box){
         else if (prevCats[c]) cats[c] = prevCats[c];   // no report loaded — keep what's already applied
       });
       var auto = {};
-      card.querySelectorAll('.lab-auto').forEach(function(cb){ if (cb.checked) auto[cb.getAttribute('data-cat')] = true; });
+      card.querySelectorAll('.lab-auto').forEach(function(cb){ auto[cb.getAttribute('data-cat')] = cb.checked; });   // off is saved as off
       msg.textContent = 'Saving…';
       var prev = LAB.cfgs[ns] || {};
       var unchanged = JSON.stringify(cats) === JSON.stringify(prev.cats || {});
@@ -2552,7 +2552,7 @@ function labRenderBody(box){
       labHistAppend(app, labDiff(prev.cats || {}, cats, prev.auto || {}, auto, app));
       labWrite(app, payload).then(function(){
         LAB.cfgs[ns] = payload;
-        var autoList = Object.keys(auto);
+        var autoList = Object.keys(auto).filter(function(c){ return auto[c]; });
         msg.textContent = (Object.keys(cats).length
           ? 'Saved — ' + app.name + ' uses the tuned version for: ' + Object.keys(cats).map(function(c){ return app.cats[c]; }).join(', ') + '.'
           : 'Saved — everything back to the default weighting.') +
@@ -4166,7 +4166,24 @@ function slPct(o){ // rate engines emit {h,n} or {w,l}
 }
 /* Player props' bar, as the apps set it: the loosest chance cutoff whose graded
    record still reaches SL_MIN_PCT over 30+ picks; the fallback until one does. */
-function slPropsTh(pool, fallback){ var s = solveTarget(pool, SL_MIN_PCT, 30); return s.best ? s.best.t : fallback; }
+/* Same rule as the apps' proven bars (learner.js ENG.provenBar): picked on the
+   older 70% of graded days, kept only if the newest 30% still hit the target;
+   a bar that falls short gets stricter, never looser. Pools without dates fall
+   back to the plain solver. */
+function slPropsTh(pool, fallback){
+  if (!pool.length || pool[0].d == null){ var s0 = solveTarget(pool, SL_MIN_PCT, 30); return s0.best ? s0.best.t : fallback; }
+  var ds = pool.map(function(x){ return x.d; }).filter(function(d, i, a){ return a.indexOf(d) === i; }).sort();
+  if (ds.length < 10) return fallback;
+  var cut = ds[Math.floor(ds.length * 0.7)], old = pool.filter(function(x){ return x.d < cut; });
+  for (var mg = 0; mg <= 4; mg += 2){
+    var s = solveTarget(old, SL_MIN_PCT + mg, 30);
+    if (!s.best) return fallback;
+    var bar = s.best.t, fwd = pool.filter(function(x){ return x.d >= cut && x.m >= bar; });
+    if (fwd.length < 15) return fallback;
+    if (100 * fwd.filter(function(x){ return x.h; }).length / fwd.length >= SL_MIN_PCT) return bar;
+  }
+  return fallback;
+}
 function slWithPropsTh(th, units, published){
   if (published != null) return Object.assign({}, th, { lrnSafe: +published });   // the bar the app's grading run used
   if (!units) return th;
@@ -4353,7 +4370,7 @@ async function slPremiumLane(cfgs){
     if (lr && lr.today && lr.today.date === today){
       var G = []; try { G = JSON.parse(lr.graded || '[]'); } catch (e) {}
       // the props bar: loosest chance cutoff whose record reaches the 80% target (same rule as the app)
-      var pth = slPropsTh(G.filter(function(g){ return g[1] === 's'; }).map(function(g){ return { m: g[2], h: !!g[3] }; }), 85);
+      var pth = slPropsTh(G.filter(function(g){ return g[1] === 's'; }).map(function(g){ return { m: g[2], h: !!g[3], d: g[0] }; }), 85);
       var gs = G.filter(function(g){ return g[1] === 's' && g[2] >= pth; });
       var gh = gs.filter(function(g){ return g[3]; }).length, gpct = gs.length ? Math.round(100 * gh / gs.length) : 0;
       if (gs.length >= 30 && gpct >= 80){
@@ -4378,6 +4395,7 @@ async function slReadJson(cfg, path){
   if (raw.fields.data && raw.fields.data.stringValue){ try { return JSON.parse(raw.fields.data.stringValue); } catch (e){ return null; } }
   var f = fsFields(raw.fields);
   if (typeof f.locks === 'string'){ try { f.locks = JSON.parse(f.locks); } catch (e){ f.locks = null; } }
+  if (typeof f.bars === 'string'){ try { f.bars = JSON.parse(f.bars); } catch (e){ f.bars = null; } }
   return f;
 }
 async function slUnitsLane(cfgs, opts){
@@ -4405,6 +4423,7 @@ async function slUnitsLane(cfgs, opts){
     }
     var praw = await fsGetRaw(NFLP, opts.coll + '/' + SL_DATE);
     var punits = [];
+    var pbars = (sum && sum.bars) || null;   // each bet type's own proven bar, when it has one
     if (praw && praw.fields && praw.fields.data && praw.fields.data.stringValue){
       try { punits = JSON.parse(praw.fields.data.stringValue) || []; } catch (e) {}
     }
@@ -4412,7 +4431,8 @@ async function slUnitsLane(cfgs, opts){
     punits.forEach(function(u){
       var q = qual[u.cat];
       if (!q) return;
-      if (!opts.qualifies(u)) return;
+      var pb = pbars && pbars[u.cat];
+      if (pb != null ? !(u.metric >= pb) : !opts.qualifies(u)) return;
       plocks.push({ cat: (opts.labels[u.cat] || u.cat).toUpperCase(), key: u.cat, kind: slKind(u.cat), gm: u.gm || slGmFrom(u.desc), catPct: q.pct, catN: q.n,
         desc: slDescNoGm(u.desc || ''), metric: u.metric != null ? u.metric : '', hit: opts.hitOf(u) });
     });
@@ -4463,7 +4483,7 @@ function slLanes(cfgs){
       hitOf: function(u){ return !!u.hit; },
       labels: ICE_LABELS,
       season: 'NHL runs Oct–Jun' }),
-    slUnitsLane(cfgs, { cacheKey: 'nfl', coll: 'accuracy', todayDoc: 'gridline/todayLocks', name: 'Gridline', key: 'nfl', unitsField: 'units', maxAgeDays: 6,
+    slUnitsLane(cfgs, { cacheKey: 'nfl', coll: 'accuracy', todayDoc: 'gridline/todayLocks', summaryDoc: 'gridline/allTime', name: 'Gridline', key: 'nfl', unitsField: 'units', maxAgeDays: 6,
       rates: function(u){ return nflRates(u, cfgs.nflTh, cfgs.nflTol); },
       qualifies: function(){ return false; }, hitOf: function(){ return null; },
       labels: NFL_LABELS,
