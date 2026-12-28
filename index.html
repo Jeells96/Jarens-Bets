@@ -419,7 +419,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28a';
+var BOARD_BUILD = '2026-12-28b';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -1107,9 +1107,11 @@ async function boot(){
   });
   byId('appback').addEventListener('click', function(){ closeApp(false); });
 
-  // Deep link: board#nfl / #mlb / #nba opens straight into that app.
+  // Deep link: board#nfl / #nba/facts / #superlocks[@date] — also where a
+  // tapped notification lands when it opens The Board.
   var h = (location.hash || '').replace('#', '');
-  if (h && SITES.some(function(s){ return s.key === h; })) openApp(h);
+  if (h && window.jbRoute) window.jbRoute(h);
+  else if (h && SITES.some(function(s){ return s.key === h; })) openApp(h);
 
   document.getElementById('fineprint').textContent =
     'The Board \u00b7 ' + cards.length + ' apps \u00b7 records read live at ' +
@@ -2559,6 +2561,32 @@ async function loadHealthStrip(box){
      : waiting ? '<div class="hint" style="color:var(--dim2);margin-top:4px">Waiting on first heartbeats \u2014 each app records one at the end of its next grading run. Times shown are that app\u2019s last data write until then.</div>'
      : '<div class="hint" style="color:var(--dim2);margin-top:4px">All pipelines healthy. \u201cRan\u201d is the last completed grading run (a run with nothing new to grade still counts). DK pulls fire shortly before each game (Diamond IQ an hour out, the rest 45 min); the Lab runs Sunday mornings.</div>');
 }
+/* ── ODDS BUDGET (owner) ── what the shared Cloudflare worker has spent and
+   why, straight from its own ledger (app_settings/odds_budget) and its last
+   run (dk_worker). Credits are The Odds API's own count; nothing is estimated. */
+function budgetHtml(b, w, sc){
+  var n = function(v){ return v == null || v === '' || isNaN(+v) ? '\u2014' : String(+v); };
+  var ago = function(t){ if (!t) return 'never'; var m = Math.round((Date.now() - +t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+  var day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }).split('-').map(Number);
+  var daysLeft = new Date(Date.UTC(day[0], day[1], 0)).getUTCDate() - day[2] + 1;
+  var allow = b.dayStart != null ? Math.floor(+b.dayStart / Math.max(1, daysLeft)) : null;
+  var by = b.bySite || {};
+  var out = w.out || {};
+  var row = function(l, v){ return '<div class="row" style="margin:6px 0 0"><span class="hint" style="color:var(--dim)">' + l + '</span><span class="hint" style="color:var(--bone);text-align:right">' + v + '</span></div>'; };
+  var gh = String(out.github || '');
+  return '<div class="sect"><div class="row"><span class="lbl">Odds budget \u00b7 shared worker</span><span class="hint">updated ' + esc(ago(b.at)) + '</span></div>' +
+    '<p class="sub" style="margin:6px 0 4px;color:var(--dim2)">One budget for Jaren\u2019s Bets and Fantasy Contests, paced evenly over the month. A call that would go over is not made \u2014 that game simply goes without lines.</p>' +
+    row('The Odds API left this month', '<b>' + n(b.remaining) + '</b> of ' + (b.remaining != null && b.used != null ? (+b.remaining + +b.used) : '\u2014')) +
+    row('Today: allowed / spent', n(allow) + ' / ' + n(b.daySpent)) +
+    row('This month by site', 'Jaren\u2019s Bets ' + n(by.jb || 0) + ' \u00b7 Fantasy Contests ' + n(by.fc || 0) + ' \u00b7 outside the worker ' + n(by.other || 0)) +
+    row('SportsGameOdds (Fantasy Contests)', n(b.sgoUsed) + ' of ' + n(b.sgoLimit) + ' used') +
+    (b.lastSkip ? '<div class="hint" style="margin-top:6px;color:#ffb36b">Last refused: ' + esc(String(b.lastSkip)) + '</div>' : '') +
+    '<div class="row" style="margin-top:12px"><span class="lbl" style="font-size:12.5px">Worker\u2019s last line run</span><span class="hint">' + esc(ago(w.t)) + '</span></div>' +
+    ['nfl', 'nba', 'hockey'].map(function(k){ return row({ nfl: 'Gridline', nba: 'The Key', hockey: 'Icing' }[k], esc(String(out[k] || '\u2014'))); }).join('') +
+    row('GitHub (grading + MLB pulls)', /GH_TOKEN/.test(gh) ? '<span style="color:#ffb36b">not set up \u2014 add a GH_TOKEN secret to the worker</span>' : esc(gh || '\u2014')) +
+    row('Late scratches', esc(String(sc.last || 'not run yet')) + (sc.t ? ' \u00b7 ' + esc(ago(sc.t)) : '')) +
+    '</div>';
+}
 async function openSettingsPanel(){
   if (!isOwnerAccount()){
     var pin = prompt('Admin PIN');
@@ -2576,6 +2604,9 @@ async function openSettingsPanel(){
   try { clearNewSigninBadge(); } catch (e) {} // opening settings = you've seen them
   var dk = (await adminGetDoc('dk_auto')) || {};
   var dkStat = (await adminGetDoc('dk_status')) || {};
+  var oddsBudget = (await adminGetDoc('odds_budget')) || {};
+  var dkWorker = (await adminGetDoc('dk_worker')) || {};
+  var scratchSt = (await adminGetDoc('scratch_state')) || {};
   var access = (await adminGetDoc('board_access')) || {};
   var premRaw = await fsGetRaw(ADMIN, 'fable_settings/config');
   var premCfgRaw = premRaw ? fsFields(premRaw.fields || {}) : null;
@@ -3210,6 +3241,7 @@ async function openSettingsPanel(){
     '<p class="sub" style="margin:6px 0 8px;color:var(--dim2)"><b>Tap a game</b> to open everything DraftKings sent for it \u2014 its game odds and its player props, together in one place. Each row also shows the half-hour tick that buys its lines. Diamond IQ, The Key and Icing show <b>today</b>; Gridline and Pete\u2019s Picks show the <b>next 7 days</b>. Reading this costs zero API quota. DraftKings drops a game the moment it ends, so this is what is left of the slate.</p>' +
     '<div id="dksched"><div class="hint">Reading the slate\u2026</div></div>' +
     '<button class="close" id="dksched-rf" style="border:1px solid var(--hair);border-radius:9px;padding:8px;margin-top:10px">Refresh the schedule</button></div>' +
+    budgetHtml(oddsBudget, dkWorker, scratchSt) +
     '<div class="sect"><div class="row"><span class="lbl">DK auto-pulls</span><span class="hint">automatic \u00b7 quota-safe</span></div>' +
     '<p class="sub" style="margin:6px 0 10px">Just flip a league on or off \u2014 the schedule above handles the rest. Each game is pulled once, shortly before it starts (Diamond IQ an hour out, the rest 45 minutes).</p>' +
     '<div class="row" style="margin-bottom:6px"><span class="lbl">Show DK lines to members</span><label class="tog"><input type="checkbox" id="s-dkvis"' + (dk.dkVisible !== false ? ' checked' : '') + '><span></span></label></div>' +
@@ -4726,7 +4758,8 @@ document.addEventListener('DOMContentLoaded', boot);
     { k: 'superlocks', t: '\u26a1 New Super Locks', s: 'When new Super Locks are posted for the day.', show: function(){ return superLocksAllowed(); } },
     { k: 'lines', t: 'DraftKings lines are in', s: 'When the lines your picks are graded against get bought, shortly before the games.', apps: true },
     { k: 'results', t: 'Results graded', s: 'When a night\u2019s picks are graded, with how they did.', apps: true },
-    { k: 'signups', t: 'New sign-ups', s: 'When someone joins or asks for an access code. Only you see this.', show: function(){ return isOwnerAccount(); } }
+    { k: 'signups', t: 'New sign-ups', s: 'When someone joins or asks for an access code. Only you see this.', show: function(){ return ownerHere(); } },
+    { k: 'scratches', t: '\u26a0\ufe0f Late scratches', s: 'When a player in today\u2019s picks is ruled out, with the picks that ride on him. Only you see this.', show: function(){ return ownerHere(); } }
   ];
   var NOTIFY_APPS = [['mlb','Diamond IQ'],['nfl','Gridline'],['nba','The Key'],['hockey','Icing'],['nascar','Pete\u2019s Picks']];
 
@@ -4756,8 +4789,14 @@ document.addEventListener('DOMContentLoaded', boot);
   }
 
   function memberName(){ var m = savedMember(); return m && m.name ? String(m.name) : ''; }
+  /* The owner signs in either by name + code or with the owner PIN (filed as
+     "admin"). Both are Jaren: one record, so owner alerts find every device. */
+  function ownerHere(){
+    var m = savedMember() || {};
+    return isOwnerAccount() || !!m.admin || String(m.name || '').toLowerCase() === 'admin' || (m.code != null && adminPinOk(m.code));
+  }
   function memberKey(name){ return String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); }
-  function myKey(){ return memberKey(memberName()); }
+  function myKey(){ return ownerHere() ? 'jaren_eells' : memberKey(memberName()); }
   function supported(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
   function installed(){ return !!(window.__homeScreen && window.__homeScreen.standalone); }
   function permission(){ try { return Notification.permission; } catch (e){ return 'default'; } }
@@ -4786,7 +4825,7 @@ document.addEventListener('DOMContentLoaded', boot);
   function defaults(){
     var d = { lines: true, results: true };
     if (superLocksAllowed()) d.superlocks = true;
-    if (isOwnerAccount()) d.signups = true;
+    if (ownerHere()){ d.signups = true; d.scratches = true; }
     return d;
   }
   async function saveSub(sub){
@@ -4968,11 +5007,43 @@ document.addEventListener('DOMContentLoaded', boot);
   }
   document.addEventListener('visibilitychange', function(){ if (!document.hidden){ seen(); refreshBell(); } });
 
+  /* ── where a tapped alert lands ──
+       #superlocks              Super Locks, live
+       #superlocks@2026-12-27   Super Locks results for that day
+       #nba                     The Key, on its Bets
+       #nba/facts               The Key, on its Results
+     Used when The Board opens from the alert and when it was already open. */
+  function clickTab(tab){
+    var tries = 0;
+    (function poll(){
+      var fr = document.getElementById('appiframe'), b = null;
+      try { b = fr && fr.contentDocument && fr.contentDocument.querySelector('[data-tab="' + tab + '"]'); } catch (e) {}
+      if (b && fr.contentDocument.readyState !== 'loading'){ setTimeout(function(){ try { b.click(); } catch (e) {} }, 400); return; }
+      if (++tries < 60) setTimeout(poll, 300);
+    })();
+  }
+  function route(hash){
+    var h = String(hash || '').replace(/^#/, '');
+    if (!h) return false;
+    var m = h.match(/^superlocks(?:@(\d{4}-\d{2}-\d{2}))?$/);
+    if (m){
+      if (typeof currentSite !== 'undefined' && currentSite) closeApp(true);
+      SL_DATE = m[1] && m[1] < slTodayPT() ? m[1] : null;
+      SL_CACHE = null;
+      showView('super');
+      return true;
+    }
+    var parts = h.split('/');
+    if (!SITES.some(function(x){ return x.key === parts[0]; })) return false;
+    try { if (document.getElementById('superlocks').style.display !== 'none') showView('board'); } catch (e) {}
+    openApp(parts[0]);
+    if (parts[1]) clickTab(parts[1]);
+    return true;
+  }
+  window.jbRoute = route;
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function(e){
     var d = e.data || {};
-    if (d.type === 'open' && d.url){
-      try { var u = new URL(d.url); if (u.hash === '#superlocks' && typeof showView === 'function') showView('super'); } catch (er) {}
-    }
+    if (d.type === 'open' && d.url){ try { route(new URL(d.url).hash); } catch (er) {} }
   });
 
   /* ── ?cron=notify — run by GitHub after each grading and picks run ──
@@ -4993,26 +5064,38 @@ document.addEventListener('DOMContentLoaded', boot);
       Object.keys(seen).forEach(function(k){ if (dayMs(today) - dayMs(seen[k]) > 8 * 86400000) delete seen[k]; });
 
       say('building Super Locks');
+      /* An alert says the bet itself — category, the pick, the game — so it
+         reads complete on the lock screen. */
+      var cap = function(t){ return String(t || '').toLowerCase().replace(/(^|\s)\S/g, function(c){ return c.toUpperCase(); }).replace(/\b(Dk|Ml|Ats|Hr|Bb|K)\b/g, function(w){ return w.toUpperCase(); }); };
+      var betLine = function(l){ return cap(l.cat) + ': ' + String(l.desc || '').trim() + (l.gm ? ' (' + l.gm + ')' : ''); };
+      var bullets = function(rows, max){ var b = rows.slice(0, max); if (rows.length > max) b.push('+' + (rows.length - max) + ' more'); return b; };
       SL_DATE = null;
-      var lanes = await slLanes(await slConfigs());
-      var fresh = 0, byApp = [];
+      var cfgs = await slConfigs();
+      var lanes = await slLanes(cfgs);
+      var fresh = [], appsWith = {};
       lanes.forEach(function(a){
-        var n = 0;
         a.locks.forEach(function(l){
           var id = a.key + '|' + l.key + '|' + (l.gm || '') + '|' + (l.desc || '');
-          if (!seen[id]){ seen[id] = today; n++; }
+          if (!seen[id]){ seen[id] = today; fresh.push({ a: a, l: l }); appsWith[a.name] = (appsWith[a.name] || 0) + 1; }
         });
-        if (n){ fresh += n; byApp.push(a.name + ' ' + n); }
       });
-      if (fresh){
+      if (fresh.length){
+        var many = Object.keys(appsWith).length > 1;
+        var rows = fresh.map(function(x){ return '\u2022 ' + (many ? x.a.name + ' \u00b7 ' : '') + betLine(x.l); });
         await queue({ kind: 'superlocks', tag: 'superlocks', url: 'index.html#superlocks',
-          title: '\u26a1 ' + fresh + ' new Super Lock' + (fresh > 1 ? 's' : ''),
-          body: byApp.join(' \u00b7 ') + ' \u2014 from bet types graded ' + SL_MIN_PCT + '%+ all-time.' });
-        out.push(fresh + ' new Super Lock(s)');
+          title: fresh.length === 1 ? '\u26a1 New Super Lock \u00b7 ' + fresh[0].a.name : '\u26a1 ' + fresh.length + ' new Super Locks' + (many ? '' : ' \u00b7 ' + fresh[0].a.name),
+          body: bullets(rows, 8).join('\n') + '\nBet types graded ' + SL_MIN_PCT + '%+ all-time (min ' + SL_MIN_N + ').' });
+        out.push(fresh.length + ' new Super Lock(s)');
       }
 
-      /* Results: a day newly graded in the last three days. No counts are
-         claimed — just that it's graded — so the alert can't misstate a record. */
+      /* Results: a day newly graded in the last three days. The record quoted
+         is the Super Locks results view's own for that day (slLanes on that
+         date), so the alert and the Board can't disagree. */
+      var pastLanes = {};
+      var lanesOn = async function(d){
+        if (!pastLanes[d]){ SL_DATE = d; SL_CACHE = null; try { pastLanes[d] = await slLanes(cfgs); } finally { SL_DATE = null; } }
+        return pastLanes[d];
+      };
       say('checking graded days');
       var back = [0, 1, 2].map(function(n){ return new Date(dayMs(today) - n * 86400000).toISOString().slice(0, 10); });
       var APPS = [
@@ -5030,9 +5113,25 @@ document.addEventListener('DOMContentLoaded', boot);
           if (!graded) continue;
           if (res[A.key] && res[A.key] >= d) break;       // this day (or a later one) was announced
           res[A.key] = d;
-          await queue({ kind: 'results', app: A.key, tag: 'results-' + A.key, url: 'index.html',
-            title: A.name + ' \u00b7 results are in',
-            body: 'Picks for ' + new Date(dayMs(d)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }) + ' are graded. Tap to see how they did.' });
+          var nice = new Date(dayMs(d)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+          var lane = ((await lanesOn(d)) || []).filter(function(x){ return x.key === A.key; })[0];
+          var g = lane ? lane.locks.filter(function(l){ return l.hit === true || l.hit === false; }) : [];
+          var body;
+          if (!g.length) body = 'Picks for ' + nice + ' are graded. None were in a bet type graded ' + SL_MIN_PCT + '%+.';
+          else {
+            var hits = g.filter(function(l){ return l.hit; }).length;
+            var byCat = {};
+            g.forEach(function(l){ var c = cap(l.cat); byCat[c] = byCat[c] || { h: 0, n: 0 }; byCat[c].n++; if (l.hit) byCat[c].h++; });
+            var cats = Object.keys(byCat).sort(function(x, y){ return byCat[y].n - byCat[x].n; });
+            body = 'Top picks (bet types ' + SL_MIN_PCT + '%+): ' + hits + '/' + g.length + ' hit (' + Math.round(100 * hits / g.length) + '%)\n' +
+              (g.length <= 6
+                ? g.map(function(l){ return (l.hit ? '\u2705 ' : '\u274c ') + betLine(l); }).join('\n')
+                : cats.slice(0, 5).map(function(c){ return '\u2022 ' + c + ' ' + byCat[c].h + '/' + byCat[c].n; }).join('\n') + (cats.length > 5 ? '\n+' + (cats.length - 5) + ' more bet types' : ''));
+          }
+          await queue({ kind: 'results', app: A.key, tag: 'results-' + A.key,
+            url: 'index.html#' + A.key + '/facts',             // the app's own Results
+            urlSuper: 'index.html#superlocks@' + d,            // members with Super Locks: that day's results there
+            title: A.name + ' \u00b7 ' + nice + ' results', body: body });
           out.push(A.name + ' ' + d + ' graded');
           break;
         }
@@ -5060,7 +5159,6 @@ document.addEventListener('DOMContentLoaded', boot);
     if (b) b.addEventListener('click', openPanel);
     if (window.__homeScreen && window.__homeScreen.allowed && installed()){ swReady(); seen(); }
     refreshBell();
-    try { if (location.hash === '#superlocks' && typeof showView === 'function') setTimeout(function(){ showView('super'); }, 800); } catch (e) {}
   });
 })();
 </script>
