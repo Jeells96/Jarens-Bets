@@ -437,7 +437,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28g';
+var BOARD_BUILD = '2026-12-28h';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -1901,7 +1901,7 @@ var PREM_KNOBS = [
   ['phEdge','Pitcher hits allowed \u00b7 edge \u2265',false],['grEdge','Run line \u00b7 edge \u2265',false]
 ];
 var FREE_KNOBS = [['hits','Batter hits'],['tb','Total bases'],['hr','Home runs'],['bb','Batter walks'],['bbat','Batter strikeouts'],['k','Pitcher strikeouts'],['pbb','Pitcher walks'],['hrLine','HR line'],['gnoHR','No-HR game'],['gmultiHR','Multi-HR game']];
-var NBA_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['dk','vs DK game lines (ML \u00b7 total \u00b7 spread) \u00b7 lock \u2265 % chance'],['dkprops','vs DK player props & team points O/U \u00b7 lock \u2265 % chance'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['stat','Model Lab only \u00b7 stat tolerance \u00b1'],['cnt','Model Lab only \u00b7 count tolerance \u00b1']];
+var NBA_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['dk','vs DK game lines (ML \u00b7 total \u00b7 spread) \u00b7 lock \u2265 % chance'],['dkprops','vs DK player props & team points O/U \u00b7 lock \u2265 % chance'],['lrnSafe','Learned safest steals/blocks \u00b7 lock \u2265 % learned chance'],['lrnValue','Learned value steals/blocks \u00b7 lock \u2265 points above DK\u2019s price'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['stat','Model Lab only \u00b7 stat tolerance \u00b1'],['cnt','Model Lab only \u00b7 count tolerance \u00b1']];
 var ICE_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['props','Goal/point scorers \u00b7 lock \u2265 %'],['dk','vs DK lines (ML \u00b7 total \u00b7 puck line) \u00b7 lock \u2265 % chance'],['dkou','1st-period O/U vs DK \u00b7 lock \u2265 % chance'],['goals','Model Lab only \u00b7 total tolerance \u00b1'],['p1','Model Lab only \u00b7 1st-period tolerance \u00b1']];
 var NASCAR_KNOBS = [['winner','Race winner \u00b7 show \u2265 %'],['top5','Top 5 \u00b7 lock \u2265 %'],['top10','Top 10 \u00b7 lock \u2265 %'],['top15','Top 15 \u00b7 lock \u2265 %'],['h2h','Head-to-head \u00b7 lock \u2265 %']];
 var NFL_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['anytimeTd','Anytime TD \u00b7 lock \u2265 %'],['firstTd','First TD \u00b7 lock \u2265 %'],['dk','vs DK lines (ATS \u00b7 receptions \u00b7 pass TDs) \u00b7 lock \u2265 % chance'],['dkou','Totals \u00b7 team points \u00b7 yards O/U vs DK \u00b7 lock \u2265 % chance'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['yds','Model Lab only \u00b7 yards tolerance \u00b1']];
@@ -2005,10 +2005,12 @@ function freeRates(days, locks){
    against a real DraftKings line (or is a straight winner pick): the old ±T
    checks of a projection against itself are not bets and are not counted. */
 var NBA_TH_MAP = { winner:'winner', dkML:'dk', dkTotal:'dk', dkSpread:'dk', dkTeamPts:'dkprops',
-  dkPts:'dkprops', dkReb:'dkprops', dkAst:'dkprops', dkThr:'dkprops', dkStl:'dkprops', dkBlk:'dkprops' };
+  dkPts:'dkprops', dkReb:'dkprops', dkAst:'dkprops', dkThr:'dkprops', dkStl:'dkprops', dkBlk:'dkprops',
+  lrnSafe:'lrnSafe', lrnValue:'lrnValue' };   // The Key's self-learning steals & blocks lists
 var NBA_TOL_MAP = {};
 var NBA_LABELS = { winner: 'Winner', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkSpread: 'vs DK spread', dkTeamPts: 'vs DK team points',
-  dkPts: 'Points O/U vs DK', dkReb: 'Rebounds O/U vs DK', dkAst: 'Assists O/U vs DK', dkThr: 'Threes O/U vs DK', dkStl: 'Steals O/U vs DK', dkBlk: 'Blocks O/U vs DK' };
+  dkPts: 'Points O/U vs DK', dkReb: 'Rebounds O/U vs DK', dkAst: 'Assists O/U vs DK', dkThr: 'Threes O/U vs DK', dkStl: 'Steals O/U vs DK', dkBlk: 'Blocks O/U vs DK',
+  lrnSafe: 'Learned safest stl/blk', lrnValue: 'Learned value stl/blk' };
 function nbaRates(units, th, tol){
   var TH = NBA_TH_MAP;
   var TOLK = NBA_TOL_MAP;
@@ -2668,7 +2670,7 @@ async function openSettingsPanel(){
 
   var PREM_DEF = { lock: 0.78, hrLock: 0.10, gmLock: 0, kbLock: 0.75, bbbLock: 0.45, kEdge: 0.45, bbEdge: 0.25, tbEdge: 0.45, gtEdge: 0.6, phEdge: 0.9, grEdge: 0.75 };
   var FREE_DEF = { hits: 79.5, tb: 72, hr: 72, bb: 72, k: 72, pbb: 72, bbat: 72, hrLine: 72, gnoHR: 72, gmultiHR: 72 };
-  var NBA_TH_DEF = { winner: 60, dk: 0, dkprops: 70 }, NBA_TOL_DEF = { pts: 4, stat: 3, cnt: 1 };
+  var NBA_TH_DEF = { winner: 60, dk: 0, dkprops: 70, lrnSafe: 85, lrnValue: 3 }, NBA_TOL_DEF = { pts: 4, stat: 3, cnt: 1 };
   var NFL_TH_DEF = { winner: 55, anytimeTd: 50, firstTd: 0, yards: 0, lines: 0, dk: 55, dkou: 70 }, NFL_TOL_DEF = { pts: 3, yds: 10 };
   var ICE_TH_DEF = { winner: 58, props: 40, dk: 0, dkou: 70 }, ICE_TOL_DEF = { goals: 1, p1: 1 };
   var NASCAR_TH_DEF = { winner: 0, top5: 45, top10: 58, top15: 68, h2h: 60 };
@@ -3828,7 +3830,7 @@ async function openSettingsPanel(){
     var pools = unitPools(PREVIEW_CACHE.nba.units,
       NBA_TH_MAP, NBA_TOL_MAP,
       tolVals, 'metric', 'cat', 'adelta', 'hit');
-    var L = { winner:'Winner lock %', dk:'vs DK game lines lock %', dkprops:'vs DK player props lock %' };
+    var L = { winner:'Winner lock %', dk:'vs DK game lines lock %', dkprops:'vs DK player props lock %', lrnSafe:'Learned safest lock %' };
     return '<div class="hint" style="padding:6px 0 2px">to hit ' + target + '% at the current tolerances</div>' +
       Object.keys(L).map(function(k){ return suggRow(L[k], solveTarget(pools[k] || [], target)); }).join('');
   });
@@ -4060,7 +4062,7 @@ async function slConfigs(){
   var nflCfg = nflRaw ? fsFields(nflRaw.fields || {}) : null;
   return {
     prem: prem,
-    nbaTh: Object.assign({ winner: 60, dk: 0, dkprops: 70 }, (nbaCfg && nbaCfg.lockThresholds) || {}),
+    nbaTh: Object.assign({ winner: 60, dk: 0, dkprops: 70, lrnSafe: 85, lrnValue: 3 }, (nbaCfg && nbaCfg.lockThresholds) || {}),
     nbaTol: Object.assign({ pts: 4, stat: 3, cnt: 1 }, (nbaCfg && nbaCfg.hitTol) || {}),
     iceTh: Object.assign({ winner: 58, lines: 0, props: 40, dk: 0, dkou: 70 }, (iceCfg && iceCfg.lockThresholds) || {}),
     iceTol: Object.assign({ goals: 1, p1: 1 }, (iceCfg && iceCfg.hitTol) || {}),
@@ -4074,7 +4076,7 @@ async function slConfigs(){
 var SL_PROP_CATS = {
   hits:1, hr:1, kB:1, bbB:1, kP:1, bbP:1, tb:1, phA:1,                              // Diamond IQ
   playerPts:1, playerReb:1, playerAst:1, playerThr:1, playerStl:1, playerBlk:1,     // The Key
-  dkPts:1, dkReb:1, dkAst:1, dkThr:1, dkStl:1, dkBlk:1,
+  dkPts:1, dkReb:1, dkAst:1, dkThr:1, dkStl:1, dkBlk:1, lrnSafe:1, lrnValue:1,
   goal:1, point:1,                                                                  // Icing
   playerPass:1, playerRush:1, playerRec:1, playerRecCnt:1, playerPassTd:1, anytimeTd:1, firstTd:1, // Gridline
   dkPassYds:1, dkRushYds:1, dkRecYds:1,

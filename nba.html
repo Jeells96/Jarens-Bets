@@ -239,17 +239,21 @@ function fbErr(kind, status){
 }
 async function fbListCol(col){
   if (!fbReady()) return {};
-  const url = 'https://firestore.googleapis.com/v1/projects/' + FB.projectId +
-    '/databases/(default)/documents/' + col + '?pageSize=400&key=' + FB.apiKey;
-  const res = await fetch(url);
-  if (!res.ok) throw fbErr('list', res.status);
-  const j = await res.json();
   const out = {};
-  for (const d of (j.documents || [])){
-    const id = d.name.split('/').pop();
-    const s = d.fields && d.fields.data && d.fields.data.stringValue;
-    if (s){ try { out[id] = JSON.parse(s); } catch (e) {} }
-  }
+  let tok = '';
+  do {   // every page: a season outgrows one 400-doc page
+    const url = 'https://firestore.googleapis.com/v1/projects/' + FB.projectId +
+      '/databases/(default)/documents/' + col + '?pageSize=300&key=' + FB.apiKey + (tok ? '&pageToken=' + encodeURIComponent(tok) : '');
+    const res = await fetch(url);
+    if (!res.ok) throw fbErr('list', res.status);
+    const j = await res.json();
+    for (const d of (j.documents || [])){
+      const id = d.name.split('/').pop();
+      const s = d.fields && d.fields.data && d.fields.data.stringValue;
+      if (s){ try { out[id] = JSON.parse(s); } catch (e) {} }
+    }
+    tok = j.nextPageToken || '';
+  } while (tok);
   return out;
 }
 async function fbListAccuracy(){ return fbListCol(FB_ACC); }
@@ -461,12 +465,16 @@ const CAT_META = {
   dkAst:     { label: 'vs DK \u00b7 Player assists O/U',  th: 'dkprops', short: 'DK Ast' },
   dkThr:     { label: 'vs DK \u00b7 Player threes O/U',   th: 'dkprops', short: 'DK 3PM' },
   dkStl:     { label: 'vs DK \u00b7 Player steals O/U',   th: 'dkprops', short: 'DK Stl' },
-  dkBlk:     { label: 'vs DK \u00b7 Player blocks O/U',   th: 'dkprops', short: 'DK Blk' }
+  dkBlk:     { label: 'vs DK \u00b7 Player blocks O/U',   th: 'dkprops', short: 'DK Blk' },
+  // Self-learning steals & blocks: metric = learned chance (safest) or
+  // points of learned chance above what DraftKings' price needs (value).
+  lrnSafe:   { label: 'Learned \u00b7 Safest steals/blocks', th: 'lrnSafe', short: 'Lrn Safe' },
+  lrnValue:  { label: 'Learned \u00b7 Value steals/blocks',  th: 'lrnValue', short: 'Lrn Value' }
 };
 /** Bet types: every category except the retired ±T projection checks. */
 function betCats(){ return Object.keys(CAT_META).filter(function(k){ return !CAT_META[k].hide; }); }
 const TOL_KEY_BY_CAT = { total: 'pts', teamPts: 'pts', playerPts: 'stat', playerReb: 'stat', playerAst: 'stat', playerThr: 'cnt', playerStl: 'cnt', playerBlk: 'cnt' };
-const LOCK_DEFAULTS = { winner: 60, lines: 0, props: 0, dk: 0, dkprops: 70 };  // dkprops: a coin-flip lean is not a lock
+const LOCK_DEFAULTS = { winner: 60, lines: 0, props: 0, dk: 0, dkprops: 70, lrnSafe: 85, lrnValue: 3 };  // dkprops: a coin-flip lean is not a lock
 const TOL_DEFAULTS = { pts: 4, stat: 3, cnt: 1 };
 // Count stats (threes / steals / blocks) grade at the tighter ±cnt tolerance —
 // ±3 on a 1.2-block projection would be false accuracy.
@@ -518,9 +526,9 @@ async function loadCatRecords(){
   try { renderGames(); } catch (e) {}
 }
 function catRate(k){
-  const c = CAT_RECORDS && CAT_RECORDS[k];
+  const c = CAT_RECORDS && ((CAT_RECORDS.cats && CAT_RECORDS.cats[k]) || CAT_RECORDS[k]);
   if (!c || !c.n) return null;
-  return { pct: Math.round(100 * c.hit / c.n), hit: c.hit, n: c.n };
+  return { pct: Math.round(100 * c.hit / c.n), hit: c.hit, n: c.n, per100: c.per100 };
 }
 function rateBadge(k){
   const r = catRate(k);
@@ -1816,6 +1824,14 @@ async function runCronGrade(){
           const lean = dkPropLean(p, plines && plines[p.pid] && plines[p.pid][p.stat]);
           if (lean && lean.conf >= lockTh('dkprops')) tlocks.push({ cat: DKP_CAT[p.stat], gm: gm, desc: p.name + ' ' + lean.side + ' ' + lean.line + ' ' + DKP_WORD[p.stat] + ' (proj ' + p.proj + ')', metric: lean.conf });
         }
+        // Learned steals & blocks (model retrained earlier in this run)
+        try {
+          for (const b of learnedFor(g, plines, tdate)){
+            const sc = b.safe ? Math.round(100 * b.safe.ch) : -1, ve = b.value ? Math.round(100 * b.value.edge) : -1;
+            if (sc >= lockTh('lrnSafe')) tlocks.push({ cat: 'lrnSafe', gm: gm, desc: LRN.desc(b.safe, 'safe'), metric: sc });
+            if (ve >= lockTh('lrnValue')) tlocks.push({ cat: 'lrnValue', gm: gm, desc: LRN.desc(b.value, 'value'), metric: ve });
+          }
+        } catch (e){ clog('learned picks warn: ' + e.message); }
         await sleep(60);
       }
       await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks });
@@ -1945,18 +1961,236 @@ function dkUnitsFromRecord(rec, proj, snap){
    game's closing pre-game line after it ends — so past games are graded
    against the line you could actually have bet, never against ourselves. */
 const FB_DKP = 'nba_dkprops';             // nba_dkprops/2026-12-27 = { date, games: { eventId: { pid: { pts: 24.5, ... } } } }
+/* ===== SELF-LEARNING: steals & blocks vs DraftKings' priced lines =====
+   Learns from every graded game which factors predict the side that wins,
+   choosing its own factors (kept only if they improve predictions on games
+   it held out), and is retrained by every grading run. Its record is built
+   walk-forward: each pick comes from a model trained only on earlier games.
+   Two lists: SAFEST (highest learned chance on a side DraftKings lets you
+   bet) and VALUE (learned chance beats what DraftKings' price needs). */
+const LRN = (function(){
+  const imp = a => (a == null || !isFinite(a) || a === 0) ? null : (a < 0 ? -a / (-a + 100) : 100 / (a + 100));
+  const pay = a => a < 0 ? 100 / -a : a / 100;            // profit per 1 staked
+  const poisGt = (lam, line) => { let c = 0, t = Math.exp(-lam); for (let k = 0; k <= Math.floor(line); k++){ c += t; t *= lam / (k + 1); } return 1 - c; };
+  const clampP = p => Math.min(0.995, Math.max(0.005, p));
+  const logit = p => { p = clampP(p); return Math.log(p / (1 - p)); };
+  const FEATS = ['mdl', 'dk', 'hasDk', 'emp', 'emp5', 'min5', 'minTrend', 'rate36', 'home', 'b2b', 'oppTov', 'oppFga', 'spreadAbs', 'total', 'lineMove', 'priceMove', 'blk', 'line', 'n'];
+  const WORDS = {
+    mdl: "The Key's own projection", hasDk: 'DraftKings posted both sides', dk: "DraftKings' price", emp: 'How often he has cleared this line (last 15)', emp5: 'How often he has cleared it (last 5)',
+    min5: 'Minutes, last 5 games', minTrend: 'Minutes trending up vs his season', rate36: 'Per-36-minute rate', home: 'Playing at home',
+    b2b: 'Second night of a back-to-back', oppTov: 'Opponent turns it over a lot', oppFga: 'Opponent takes a lot of shots',
+    spreadAbs: 'Lopsided game expected (big spread)', total: 'High game total', lineMove: 'Line moved up since open',
+    priceMove: 'Over price got more expensive since open', blk: 'Blocks (vs steals)', line: 'Higher line', n: 'Games of history'
+  };
+  // Player and team logs from compact records (only dates < D are ever read).
+  function index(recs){
+    const pl = {}, tm = {};
+    const days = Object.keys(recs).sort();
+    for (const d of days) for (const g of (recs[d].recs || recs[d])){
+      for (const [me, op] of [[g.home, g.away], [g.away, g.home]])
+        (tm[me.id] = tm[me.id] || []).push({ date: d, tov: me.tov, fga: me.fga, oppTov: op.tov, oppFga: op.fga });
+      for (const p of g.players || []){
+        if (p.stl == null && p.blk == null) continue;
+        (pl[p.id] = pl[p.id] || []).push({ date: d, min: p.min || 0, stl: p.stl, blk: p.blk, tm: p.tm });
+      }
+    }
+    return { pl, tm };
+  }
+  const before = (rows, D) => { let lo = 0, hi = rows.length; while (lo < hi){ const m = (lo + hi) >> 1; if (rows[m].date < D) lo = m + 1; else hi = m; } return rows.slice(0, lo); };
+  const avg = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
+  // One instance per (game, player, stat, line) DraftKings priced.
+  function features(ix, g, D, pid, stat, L, px, gl){
+    const rows = before(ix.pl[pid] || [], D).filter(r => r[stat] != null && r.min > 0);
+    if (rows.length < 5) return null;
+    const me = rows[rows.length - 1].tm, home = String(g.home.id) === String(me);
+    const opp = home ? g.away : g.home;
+    let sw = 0, m = 0; rows.forEach((r, i) => { const w = Math.pow(0.93, rows.length - 1 - i); sw += w; m += w * r[stat]; });
+    const lam = Math.max(0.05, (rows.length * (m / sw) + 2 * avg(rows.map(r => r[stat]))) / (rows.length + 2));
+    const l15 = rows.slice(-15), l5 = rows.slice(-5);
+    const minS = avg(rows.map(r => r.min)), min5 = avg(l5.map(r => r.min));
+    const myT = before(ix.tm[me] || [], D), opT = before(ix.tm[opp.id] || [], D).slice(-15);
+    const last = myT.length ? myT[myT.length - 1].date : null;
+    const b2b = last && (new Date(D) - new Date(last)) / 864e5 <= 1 ? 1 : 0;
+    const lgT = 14, lgF = 88;
+    const dkO = px.oP != null ? imp(px.oP) : null, dkU = px.uP != null ? imp(px.uP) : null;
+    const dk = dkO != null && dkU != null ? dkO / (dkO + dkU) : (dkO != null ? dkO / 1.045 : null);
+    const dkOpen = px.oOpen != null ? imp(px.oOpen) : null;
+    return {
+      mdl: logit(poisGt(lam, L)), dk: dk != null ? logit(dk) : 0, hasDk: dk != null ? 1 : 0,
+      emp: avg(l15.map(r => r[stat] > L ? 1 : 0)), emp5: avg(l5.map(r => r[stat] > L ? 1 : 0)),
+      min5: min5, minTrend: min5 - minS, rate36: minS > 0 ? 36 * avg(rows.map(r => r[stat])) / minS : 0,
+      home: home ? 1 : 0, b2b, oppTov: opT.length ? avg(opT.map(t => t.tov)) - lgT : 0, oppFga: opT.length ? avg(opT.map(t => t.fga)) - lgF : 0,
+      spreadAbs: gl && gl.spreadHome != null ? Math.abs(gl.spreadHome) : 6, total: gl && gl.total != null ? gl.total - 228 : 0,
+      lineMove: px.openLine != null ? L - px.openLine : 0, priceMove: (dkOpen != null && dkO != null) ? dkO - dkOpen : 0,
+      blk: stat === 'blk' ? 1 : 0, line: L, n: Math.min(rows.length, 60) / 60,
+      _lam: lam, _dkO: dkO, _dkU: dkU
+    };
+  }
+  // Every priced line for one player and stat: the full line (both sides) and milestones (over only).
+  function linesOf(s){
+    const lines = {};
+    if (s.line != null && s.o != null) lines[s.line] = { oP: s.o, uP: s.u != null ? s.u : null, oOpen: s.oOpen, openLine: s.openLine };
+    for (const ms of s.ms || []) if (!lines[ms.line]) lines[ms.line] = { oP: ms.o, uP: null, oOpen: ms.oOpen, openLine: ms.openLine };
+    return lines;
+  }
+  function build(recs, prices, glines){
+    const ix = index(recs), out = [];
+    for (const D of Object.keys(recs).sort()) for (const g of (recs[D].recs || recs[D])){
+      const P = prices[g.id]; if (!P) continue;
+      const act = {}; for (const p of g.players || []) act[p.id] = p;
+      for (const pid in P) for (const stat of ['stl', 'blk']){
+        const s = P[pid][stat]; if (!s) continue;
+        const lines = linesOf(s);
+        for (const L in lines){
+          const f = features(ix, g, D, pid, stat, +L, lines[L], glines && glines[g.id]); if (!f) continue;
+          const a = act[pid] && act[pid][stat];
+          out.push({ date: D, eid: g.id, gm: g.away.ab + '@' + g.home.ab, pid, name: act[pid] ? act[pid].n : pid, stat, line: +L, px: lines[L], f, act: a == null ? null : a });
+        }
+      }
+    }
+    return out;
+  }
+  // L2 logistic regression, Newton steps on standardized features.
+  function fit(rows, feats, l2){
+    const k = feats.length + 1, mu = [], sd = [];
+    feats.forEach((f, j) => { const v = rows.map(r => r.f[f]); const m = avg(v); mu[j] = m; sd[j] = Math.sqrt(avg(v.map(x => (x - m) * (x - m)))) || 1; });
+    const X = rows.map(r => [1].concat(feats.map((f, j) => (r.f[f] - mu[j]) / sd[j]))), y = rows.map(r => r.y);
+    let w = new Array(k).fill(0);
+    for (let it = 0; it < 25; it++){
+      const g = new Array(k).fill(0), H = Array.from({ length: k }, () => new Array(k).fill(0));
+      for (let i = 0; i < X.length; i++){
+        const z = X[i].reduce((s, x, j) => s + x * w[j], 0), p = 1 / (1 + Math.exp(-z)), q = p * (1 - p);
+        for (let a = 0; a < k; a++){ g[a] += (p - y[i]) * X[i][a]; for (let b = a; b < k; b++) H[a][b] += q * X[i][a] * X[i][b]; }
+      }
+      for (let a = 1; a < k; a++){ g[a] += l2 * w[a]; H[a][a] += l2; }
+      for (let a = 0; a < k; a++) for (let b = 0; b < a; b++) H[a][b] = H[b][a];
+      const step = solve(H, g); let mx = 0;
+      for (let a = 0; a < k; a++){ w[a] -= step[a]; mx = Math.max(mx, Math.abs(step[a])); }
+      if (mx < 1e-6) break;
+    }
+    return { feats, mu, sd, w, n: rows.length };
+  }
+  function solve(A, b){
+    const n = b.length, M = A.map((r, i) => r.concat([b[i]]));
+    for (let c = 0; c < n; c++){
+      let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      [M[c], M[p]] = [M[p], M[c]]; const d = M[c][c] || 1e-12;
+      for (let r = 0; r < n; r++){ if (r === c) continue; const f = M[r][c] / d; for (let j = c; j <= n; j++) M[r][j] -= f * M[c][j]; }
+    }
+    return M.map((r, i) => r[n] / (r[i] || 1e-12));
+  }
+  const logLoss = (m, rows) => -rows.reduce((s, r) => { const p = Math.min(1 - 1e-6, Math.max(1e-6, predict(m, r.f))); return s + (r.y ? Math.log(p) : Math.log(1 - p)); }, 0) / rows.length;
+  /* Greedy forward selection on the training rows only: fit on the older 75%,
+     score on the newest 25%; keep a factor only if it lowers the log loss. */
+  function select(rows, pool, l2){
+    const ds = [...new Set(rows.map(r => r.date))].sort(), cut = ds[Math.floor(ds.length * 0.75)];
+    const tr = rows.filter(r => r.date < cut), va = rows.filter(r => r.date >= cut);
+    let chosen = ['dk'], best = logLoss(fit(tr, chosen, l2), va); const gain = { dk: logLoss(fit(tr, [], l2), va) - best };
+    for (;;){
+      let pick = null, pickLL = best;
+      for (const f of pool){ if (chosen.includes(f)) continue; const ll = logLoss(fit(tr, chosen.concat([f]), l2), va); if (ll < pickLL - 0.0003){ pick = f; pickLL = ll; } }
+      if (!pick) break; gain[pick] = best - pickLL; chosen.push(pick); best = pickLL;
+    }
+    return { feats: chosen, gain, valLL: best };
+  }
+  const predict = (m, f) => 1 / (1 + Math.exp(-(m.w[0] + m.feats.reduce((s, k, j) => s + m.w[j + 1] * (f[k] - m.mu[j]) / m.sd[j], 0))));
+    /* Walk-forward: every prediction comes from a model (factor choice
+     included) trained only on games before that date; refit weekly. */
+  function walk(inst, minTrain){
+    const dates = [...new Set(inst.map(r => r.date))].sort(), out = [];
+    let model = null, next = null;
+    for (const D of dates){
+      if (!model || D >= next){
+        const tr = inst.filter(r => r.date < D);
+        if (tr.length < (minTrain || 1500)) continue;
+        model = fit(tr, select(tr, FEATS, 1).feats, 1);
+        const t = new Date(D + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + 7); next = t.toISOString().slice(0, 10);
+      }
+      for (const r of inst) if (r.date === D) out.push({ r, p: predict(model, r.f) });
+    }
+    return out;
+  }
+  /* One safest and one value pick per player, stat and game, from the sides
+     DraftKings actually lets you bet (a milestone has no under). */
+  function picks(preds){
+    const by = {};
+    for (const x of preds) for (const over of [true, false]){
+      const price = over ? x.r.px.oP : x.r.px.uP; if (price == null) continue;
+      const be = imp(price); if (be == null) continue;
+      const ch = over ? x.p : 1 - x.p, k = x.r.eid + '|' + x.r.pid + '|' + x.r.stat;
+      const c = { r: x.r, over, ch, be, edge: ch - be, price, hit: x.r.act == null ? null : (over ? x.r.act > x.r.line : x.r.act < x.r.line) };
+      const b = by[k] = by[k] || {};
+      if (!b.safe || c.ch > b.safe.ch) b.safe = c;
+      if (c.edge > 0 && (!b.value || c.edge > b.value.edge)) b.value = c;
+    }
+    return Object.values(by);
+  }
+  const WD = { stl: 'steals', blk: 'blocks' };
+  const fmtPx = a => a > 0 ? '+' + a : String(a);
+  function desc(c, kind){
+    return c.r.name + ' ' + (c.over ? 'OVER' : 'UNDER') + ' ' + c.r.line + ' ' + WD[c.r.stat] + ' (learned ' + Math.round(100 * c.ch) + '%' +
+      (kind === 'value' ? ', DK ' + fmtPx(c.price) + ' needs ' + Math.round(100 * c.be) + '%' : ' \u00b7 DK ' + fmtPx(c.price)) + ')';
+  }
+  function units(pk){
+    const out = [];
+    for (const b of pk){
+      if (b.safe && b.safe.hit != null) out.push({ date: b.safe.r.date, u: { cat: 'lrnSafe', metric: Math.round(100 * b.safe.ch), hit: b.safe.hit, game: b.safe.r.gm, px: b.safe.price, desc: desc(b.safe, 'safe') + ' \u2192 ' + b.safe.r.act } });
+      if (b.value && b.value.hit != null) out.push({ date: b.value.r.date, u: { cat: 'lrnValue', metric: Math.round(100 * b.value.edge), hit: b.value.hit, game: b.value.r.gm, px: b.value.price, desc: desc(b.value, 'value') + ' \u2192 ' + b.value.r.act } });
+    }
+    return out;
+  }
+  /* Which factors go with a winning pick: for the safest picks graded out of
+     sample, hit rate when the factor is high (top third) vs low (bottom
+     third). Price/projection/history factors are read for the side picked. */
+  const ALIGN = { dk: 1, mdl: 1, emp: 1, emp5: 1 };
+  function factorReport(pk, chosen, gain){
+    const S = pk.map(b => b.safe).filter(c => c && c.hit != null);
+    const rows = [];
+    for (const f of FEATS){
+      if (f === 'hasDk' || f === 'line') continue;
+      const v = S.map(c => { let x = c.r.f[f]; if (ALIGN[f]){ if (f === 'dk' || f === 'mdl') x = 1 / (1 + Math.exp(-x)); if (!c.over) x = 1 - x; } return { x, hit: c.hit }; }).sort((a, b) => a.x - b.x);
+      if (v.length < 60) continue;
+      const t = Math.floor(v.length / 3), lo = v.slice(0, t), hi = v.slice(v.length - t);
+      if (lo[lo.length - 1].x === hi[0].x) continue;     // no spread (e.g. mostly 0/1 the same)
+      const rate = a => a.filter(z => z.hit).length / a.length;
+      rows.push({ f, word: WORDS[f] + (ALIGN[f] ? ' (for the side picked)' : ''), hi: Math.round(100 * rate(hi)), lo: Math.round(100 * rate(lo)), n: t, used: chosen.includes(f), gain: gain[f] || 0 });
+    }
+    return rows.sort((a, b) => Math.abs(b.hi - b.lo) - Math.abs(a.hi - a.lo));
+  }
+  return { imp, pay, poisGt, FEATS, WORDS, linesOf, build, fit, predict, index, features, select, logLoss, walk, picks, units, factorReport, desc };
+})();
+
 const DKP_TYPES = { 'Total Points': 'pts', 'Total Rebounds': 'reb', 'Total Assists': 'ast', 'Total 3-Point Field Goals': 'tpm', 'Total Steals': 'stl', 'Total Blocks': 'blk' };
+const PX_TYPES = { 'Total Steals': ['stl', 'tot'], 'Total Blocks': ['blk', 'tot'], 'Steals Milestones': ['stl', 'ms'], 'Blocks Milestones': ['blk', 'ms'] };
 const DKP_CAT = { pts: 'dkPts', reb: 'dkReb', ast: 'dkAst', tpm: 'dkThr', stl: 'dkStl', blk: 'dkBlk' };
 const DKP_STAT = { dkPts: 'pts', dkReb: 'reb', dkAst: 'ast', dkThr: 'tpm', dkStl: 'stl', dkBlk: 'blk' };
 const DKP_WORD = { pts: 'points', reb: 'rebounds', ast: 'assists', tpm: 'threes', stl: 'steals', blk: 'blocks' };
 async function fetchDkProps(eid){
-  const out = {};
+  const out = {}, seenPx = {};
   for (let page = 1; page <= 3; page++){
     const r = await fetch('https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/' + eid + '/competitions/' + eid + '/odds/100/propBets?limit=1000&page=' + page, { cache: 'no-store' });
     if (r.status === 404) return out;      // DraftKings posted no props for this game
     if (!r.ok) throw new Error('ESPN props ' + r.status);
     const j = await r.json();
     for (const it of (j.items || [])){
+      // Prices for the learner: a full line comes as two items, over first
+      // then under; a milestone "N+" is an over-only bet at N - 0.5.
+      const pt = PX_TYPES[it.type && it.type.name];
+      if (pt){
+        const am = String((it.athlete && it.athlete.$ref) || '').match(/athletes\/(\d+)/);
+        const ln = it.current && it.current.target ? +it.current.target.value : NaN;
+        const o = it.odds && it.odds.american;
+        if (am && isFinite(ln) && o){
+          const v = +o.value, vo = +o.open, ol = it.open && it.open.target ? +it.open.target.value : null;
+          const P = (out[am[1]] = out[am[1]] || {}); P.px = P.px || {};
+          const S = P.px[pt[0]] = P.px[pt[0]] || {};
+          if (pt[1] === 'tot'){
+            const k = am[1] + pt[0], first = !seenPx[k]; seenPx[k] = 1;
+            S.line = ln; S.openLine = ol;
+            if (first){ S.o = isFinite(v) ? v : null; S.oOpen = isFinite(vo) ? vo : null; } else { S.u = isFinite(v) ? v : null; S.uOpen = isFinite(vo) ? vo : null; }
+          } else if (isFinite(v)) (S.ms = S.ms || []).push({ line: ln - 0.5, o: v, oOpen: isFinite(vo) ? vo : null, openLine: ol != null ? ol - 0.5 : null });
+        }
+      }
       if (it.type && it.type.name === 'Team Total Points'){
         const tm = String((it.team && it.team.$ref) || '').match(/teams\/(\d+)/);
         const tl = it.current && it.current.target ? +it.current.target.value : NaN;
@@ -2088,6 +2322,72 @@ function loadDkSnap(date){
 }
 function saveDkSnap(snap){ return safeSetItem(DK_PREFIX + snap.date, JSON.stringify(snap)); }
 
+/* Learner inputs from the stored records and DraftKings lines (with prices). */
+function lrnInputs(byDate){
+  const recs = {}, prices = {}, glines = {};
+  for (const d in byDate){
+    recs[d] = { recs: byDate[d] };
+    const day = (state.dkProps && state.dkProps[d]) || {};
+    for (const e in day){
+      const g = day[e]; if (!g) continue;
+      if (g.game) glines[e] = g.game;
+      for (const pid in g) if (g[pid] && g[pid].px) (prices[e] = prices[e] || {})[pid] = g[pid].px;
+    }
+  }
+  return { recs, prices, glines };
+}
+/* Retrain: walk-forward picks into the season record, then the model for
+   tonight (trained on everything) plus its factor report -> nba/learner. */
+function learnerPass(byDate){
+  const I = lrnInputs(byDate);
+  const inst = LRN.build(I.recs, I.prices, I.glines).filter(function(r){ return r.act != null && r.act !== r.line; });
+  if (inst.length < 500) return null;
+  inst.forEach(function(r){ r.y = r.act > r.line ? 1 : 0; });
+  const pk = LRN.picks(LRN.walk(inst));
+  const U = LRN.units(pk);
+  for (const x of U) (state.seasonUnits[x.date] = state.seasonUnits[x.date] || []).push(x.u);
+  const sel = LRN.select(inst, LRN.FEATS, 1);
+  const model = LRN.fit(inst, sel.feats, 1);
+  state.learner = { t: new Date().toISOString(), model: model, gain: sel.gain, factors: LRN.factorReport(pk, sel.feats, sel.gain),
+    inst: inst.length, from: inst[0].date, to: inst[inst.length - 1].date };
+  if (fbReady()) fbWrite(FB_NS, 'learner', state.learner).catch(function(){});
+  return { inst: inst.length, units: U.length, feats: sel.feats };
+}
+async function loadLearner(){
+  if (state.learner || state.lrnLoading) return;
+  state.lrnLoading = true;
+  try { state.learner = await fbRead(FB_NS, 'learner'); } catch (e) {}
+  state.lrnLoading = false;
+  try { const b = document.getElementById('tab-bets'); if (b && !b.classList.contains('hidden')) renderBets(); } catch (e) {}
+}
+function lrnIndex(){
+  const c = state.coverage, key = c ? c.games + ':' + c.to : '';
+  if (state.lrnIx && state.lrnIx.key === key) return state.lrnIx.ix;
+  const byDate = loadRecsByDate(), recs = {};
+  for (const d in byDate) recs[d] = { recs: byDate[d] };
+  state.lrnIx = { key: key, ix: LRN.index(recs) };
+  return state.lrnIx.ix;
+}
+/** Learned picks for one game from its DraftKings lines: [{ safe, value }] per player and stat. */
+function learnedFor(g, lines, date){
+  const M = state.learner && state.learner.model;
+  if (!M || !lines) return [];
+  const ix = lrnIndex(), shim = { home: { id: g.home.id, ab: g.home.abbr }, away: { id: g.away.id, ab: g.away.abbr } }, preds = [];
+  for (const pid in lines){
+    const px = lines[pid] && lines[pid].px; if (!px) continue;
+    for (const stat of ['stl', 'blk']){
+      if (!px[stat]) continue;
+      const ls = LRN.linesOf(px[stat]);
+      for (const L in ls){
+        const f = LRN.features(ix, shim, date, pid, stat, +L, ls[L], lines.game); if (!f) continue;
+        const pl = state.priorPlayer && state.priorPlayer[pid];
+        preds.push({ r: { date: date, eid: g.id, gm: g.away.abbr + '@' + g.home.abbr, pid: pid, name: pl ? pl.name : pid, stat: stat, line: +L, px: ls[L], f: f, act: null }, p: LRN.predict(M, f) });
+      }
+    }
+  }
+  return LRN.picks(preds);
+}
+
 async function regradeAll(){
   if (state.scan && state.scan.running) return;
   state.scan = { running: true, stop: false };
@@ -2137,6 +2437,11 @@ async function regradeAll(){
       if (units.length){ state.seasonUnits[d] = units; graded++; unitCount += units.length; }
       if (dkTally.n) state.dkGrades[d] = dkTally;
     }
+    try {
+      say('Learning steals & blocks\u2026'); await sleep(0);
+      const L = learnerPass(byDate);
+      if (L){ unitCount += L.units; logEvent('info', 'lrn', L.inst + ' priced lines \u00b7 ' + L.units + ' walk-forward picks \u00b7 factors: ' + L.feats.join(', ')); }
+    } catch (e){ logEvent('warn', 'lrn', 'learner: ' + e.message); }
     saveGateSummary();
     say('Done \u00b7 ' + graded + ' dates \u00b7 ' + unitCount + ' raw units' +
       (early ? ' \u00b7 ' + early + ' early-season games skipped (insufficient prior history \u2014 correct, not a bug)' : ''));
@@ -2176,7 +2481,15 @@ function saveGateSummary(){
     .filter(function(e){ return e[0] !== 'allLocks' && e[1].n >= 20; })
     .slice(0, 3)
     .map(function(e){ return { label: e[1].label, pct: Math.round(100 * e[1].hit / e[1].n), n: e[1].n }; });
-  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top };
+  const cats = {};
+  for (const k in agg){ if (k !== 'allLocks' && agg[k].n) cats[k] = { hit: agg[k].hit, n: agg[k].n }; }
+  // Priced picks also carry what they paid: profit per $100 at the bet line.
+  for (const u of flatUnits()){
+    if (u.px == null || !cats[u.cat] || !unitQualifies(u)) continue;
+    const c = cats[u.cat]; c.pn = (c.pn || 0) + 1; c.won = (c.won || 0) + (u.hit ? LRN.pay(u.px) : -1);
+  }
+  for (const k in cats) if (cats[k].pn) cats[k].per100 = Math.round(1000 * cats[k].won / cats[k].pn) / 10;
+  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats };
   try { localStorage.setItem('hiq_gate', JSON.stringify(summary)); } catch (e) {}
   if (fbReady()){ fbWrite(FB_NS, 'allTime', summary).catch(function(){}); }
   return summary;
@@ -2655,7 +2968,69 @@ function renderGameDetail(id, summary){
    success rate (the cron re-grades those records at the current thresholds).
    Collapsed card = qualifying locks; tap a card = every candidate with a hard
    BET LINE divider. Tap a NAME = why. Red numbers are confidence grades. */
-const NB = { open: {}, why: null, loading: false, tried: {}, mybOpen: false };
+const NB = { open: {}, why: null, loading: false, tried: {}, mybOpen: false, lrn: {} };
+/* Learned steals & blocks: two lists side by side (Safest, Value), each with
+   its walk-forward record and what it paid, plus what the learner found. */
+function lrnSectionHtml(ds){
+  const L = state.learner, today = todayPT();
+  const C = 'font-size:.76rem;font-weight:800;letter-spacing:.08em;color:#b48cff';
+  let h = '<div class="card" style="border-color:rgba(180,140,255,.4)"><div style="' + C + '">LEARNED \u00b7 STEALS & BLOCKS</div>';
+  if (!L || !L.model){ return h + '<div class="small muted" style="margin-top:4px">' + (state.lrnLoading ? 'Loading the learned model\u2026' : 'The learner trains in the nightly grading run \u2014 nothing learned yet.') + '</div></div>'; }
+  const used = L.model.feats.map(function(f){ return esc(LRN.WORDS[f] || f); }).join(' \u00b7 ');
+  h += '<div class="small muted" style="margin:2px 0 8px">Retrained every night from ' + L.inst + ' graded DraftKings lines (' + L.from + ' \u2192 ' + L.to + '). Factors it trusts right now: <b style="color:var(--text,#fff)">' + used + '</b>. Records below are walk-forward: every pick was made by a model that had not seen that game.</div>';
+  const rec = function(k){
+    const r = catRate(k);
+    if (!r) return '<span class="small muted">no graded picks at this line yet</span>';
+    const pr = r.per100 != null ? ' \u00b7 <b style="color:' + (r.per100 >= 0 ? 'var(--green,#39d98a)' : '#ff5d73') + '">' + (r.per100 >= 0 ? '+' : '\u2212') + '$' + Math.abs(r.per100).toFixed(0) + '</b> per $100 bet' : '';
+    return '<span class="small">hit <b>' + r.pct + '%</b> (' + r.hit + '/' + r.n + ')' + pr + '</span>';
+  };
+  const lists = { safe: [], value: [] };
+  const live = state.slate && state.slate.date === ds && ds >= today;
+  if (live){
+    for (const g of state.slate.games){
+      if (g.completed) continue;
+      const lines = dkLinesFor(g);
+      if (!lines) continue;
+      for (const b of learnedFor(g, lines, ds)){ if (b.safe) lists.safe.push(b.safe); if (b.value) lists.value.push(b.value); }
+    }
+  }
+  lists.safe.sort(function(a, b){ return b.ch - a.ch; });
+  lists.value.sort(function(a, b){ return b.edge - a.edge; });
+  const block = function(kind, key, title, what, grade){
+    const th = lockTh(key), open = !!NB.lrn[kind];
+    const rows = lists[kind], above = rows.filter(function(c){ return grade(c) >= th; });
+    const show = open ? rows.slice(0, 25) : above;
+    let b = '<div style="flex:1;min-width:240px;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px 10px">' +
+      '<div class="lrnhead" data-k="' + kind + '" style="cursor:pointer"><div style="font-weight:800;font-size:.8rem">' + title + ' <span class="muted" style="font-size:.66rem">' + (open ? '\u25b4' : '\u25be') + '</span></div>' +
+      '<div class="small muted" style="margin:1px 0 4px">' + what + ' \u00b7 bet line <b style="color:var(--text,#fff)">' + th + '+</b></div>' + rec(key) + '</div>';
+    if (!live) b += '<div class="small muted" style="padding-top:6px">Picks are made before tip-off \u2014 past days count in the record above.</div>';
+    else if (!rows.length) b += '<div class="small muted" style="padding-top:6px">' + (state.dkpView && state.dkpView.loading ? 'Loading DraftKings lines\u2026' : 'No priced steals or blocks lines posted yet.') + '</div>';
+    else {
+      if (!show.length) b += '<div class="small muted" style="padding-top:6px">Nothing clears the bet line tonight \u2014 tap to see the closest.</div>';
+      let drawn = false;
+      b += show.map(function(c){
+        const q = grade(c) >= th; let pre = '';
+        if (!q && !drawn && open){ drawn = true; pre = '<div style="border-top:2px dashed #b48cff;margin:6px 0 2px"></div>'; }
+        return pre + '<div style="display:flex;gap:8px;align-items:baseline;border-top:1px solid rgba(255,255,255,.06);padding:5px 0;font-size:.74rem' + (q ? '' : ';opacity:.5') + '">' +
+          '<b style="color:#b48cff;min-width:30px">' + grade(c) + '</b><span style="flex:1">' + esc(c.r.name) + ' \u2014 <b>' + (c.over ? 'OVER' : 'UNDER') + '</b> ' + c.r.line + ' ' + (c.r.stat === 'stl' ? 'steals' : 'blocks') +
+          '<span class="muted"> \u00b7 ' + esc(c.r.gm) + ' \u00b7 DK ' + (c.price > 0 ? '+' : '') + c.price + ' \u00b7 learned ' + Math.round(100 * c.ch) + '% vs needs ' + Math.round(100 * c.be) + '%</span></span></div>';
+      }).join('');
+    }
+    return b + '</div>';
+  };
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+    block('safe', 'lrnSafe', 'Safest', 'highest learned chance; grade = that chance', function(c){ return Math.round(100 * c.ch); }) +
+    block('value', 'lrnValue', 'Value', 'learned chance beats DK\u2019s price; grade = points above it', function(c){ return Math.round(100 * c.edge); }) + '</div>';
+  const F = L.factors || [];
+  h += '<div class="lrnhead" data-k="why" style="cursor:pointer;margin-top:9px;font-weight:800;font-size:.76rem">What wins? ' + (NB.lrn.why ? '\u25b4' : '\u25be') + '</div>';
+  if (NB.lrn.why){
+    h += '<div class="small muted" style="margin:2px 0 4px">For every graded Safest pick: how often it won when each factor was high (top third) vs low (bottom third). \u2713 = the learner uses it now; the rest did not improve its predictions on held-out games.</div>' +
+      F.map(function(r){ const d = r.hi - r.lo;
+        return '<div style="display:flex;gap:8px;font-size:.72rem;border-top:1px solid rgba(255,255,255,.06);padding:4px 0"><span style="min-width:14px">' + (r.used ? '\u2713' : '') + '</span><span style="flex:1">' + esc(r.word) + '</span>' +
+          '<span style="white-space:nowrap"><b>' + r.hi + '%</b> high vs ' + r.lo + '% low <span style="color:' + (Math.abs(d) >= 8 ? '#b48cff' : 'var(--muted)') + '">(' + (d >= 0 ? '+' : '') + d + ')</span></span></div>'; }).join('');
+  }
+  return h + '</div>';
+}
 /* ═══ MY BETS — personal slip (device-local; grades sync from the same marks
    the Bets page already computes). ═══ */
 const MYB_KEY = 'nba_mybets_v1';
@@ -2866,8 +3241,9 @@ function renderBets(){
       '<button class="nbnav" data-n="-1" style="' + btn + '">‹ prev day</button>' +
       (ds !== today ? '<button class="nbnav" data-n="0" style="' + btn + ';border-color:rgba(255,93,93,.5);color:#ff5d5d;font-weight:800">today</button>' : '') +
       '<button class="nbnav" data-n="1" style="' + btn + '">next day ›</button>' +
-    '</div></div><!--MYB-->';
+    '</div></div><!--MYB--><!--LRN-->';
   const wire = function(){
+    el.querySelectorAll('.lrnhead').forEach(function(b){ b.addEventListener('click', function(){ const k = b.getAttribute('data-k'); NB.lrn[k] = !NB.lrn[k]; renderBets(); }); });
     el.querySelectorAll('.mybbtn').forEach(function(b){ b.addEventListener('click', function(e){ e.stopPropagation(); mybToggle(b.getAttribute('data-key'), b.getAttribute('data-desc'), b.getAttribute('data-d')); renderBets(); }); });
     const mh = el.querySelector('.mybhead');
     if (mh) mh.addEventListener('click', function(){ NB.mybOpen = !NB.mybOpen; renderBets(); });
@@ -2934,7 +3310,7 @@ function renderBets(){
     html += '</div>';
   }
   if (!any) html += '<div class="card muted small">Projections ran but produced no bet candidates for this date.</div>';
-  el.innerHTML = html.replace('<!--MYB-->', mybStripHtml());
+  el.innerHTML = html.replace('<!--MYB-->', mybStripHtml()).replace('<!--LRN-->', lrnSectionHtml(ds));
   wire();
 }
 
@@ -3146,6 +3522,8 @@ function renderSettings(){
       thRow('winner', 'Winner') +
       thRow('dk', 'vs DK game lines (ML value · total · spread)') +
       thRow('dkprops', 'Player props & team points vs DK (chance of the over/under side)') +
+      thRow('lrnSafe', 'Learned \u00b7 Safest steals/blocks (learned chance of the side)') +
+      thRow('lrnValue', 'Learned \u00b7 Value steals/blocks (points of chance above what DK\u2019s price needs)') +
       '<div class="small muted" style="margin-top:6px">Raising these means fewer, stronger locks \u2014 the honest lever toward the 85% target. Any change re-grades every stored unit instantly.</div></div>' +
 
     '<div class="card"><h2>Projection tolerances (Model Lab only)</h2><div class="small muted" style="margin-bottom:4px">How close a projection must land to count as accurate when the Lab tunes the model. These are not bets and no record shown to members uses them.</div>' +
@@ -3437,6 +3815,7 @@ function boot(){
   pullSharedLockCfg().then(function(got){ if (got){ try { renderFactsBody(); } catch (e) {} } }).catch(function(){});
   pullLabCfg().then(function(got){ if (got){ try { renderBets(); } catch (e) {} } }).catch(function(){});
   loadCatRecords(); // per-category success rates for the bet lists
+  loadLearner();    // the self-learning steals & blocks model
   state.slateDate = todayPT();
 
   document.getElementById('dPrev').addEventListener('click', function(){
