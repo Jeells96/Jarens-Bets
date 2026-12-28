@@ -1,5 +1,5 @@
-/* learner.js — shared self-learning engine + "Learned" panel for Icing,
-   Gridline and Diamond IQ Premium (The Key embeds its own copy).
+/* learner.js — shared self-learning engine + "Learned" panel for Icing
+   and Diamond IQ Premium (The Key embeds its own copy).
    Every pick in a learner's record comes from a model trained only on games
    before that pick (walk-forward); factors are kept only when they improve
    predictions on games held out from training. */
