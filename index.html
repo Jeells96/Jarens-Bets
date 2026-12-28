@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -352,7 +353,8 @@ body{
     <button class="appback" id="appback" type="button" aria-label="Back to The Board">&larr;&nbsp;Board</button>
     <div class="apptitle" id="apptitle"></div>
     <button class="zoombtn" id="zoombtn2" type="button" aria-label="Text size" title="Text size">Aa</button>
-    <a class="appout" id="appout" target="_blank" rel="noopener" aria-label="Open in a new tab" title="Open in a new tab">&#8599;</a>
+    <!-- No "open in a new tab": a browser tab can't run the app (Home Screen only). -->
+    <a class="appout" id="appout" hidden aria-hidden="true" tabindex="-1"></a>
   </div>
   <div class="appframe">
     <div class="apploading" id="apploading">Loading&hellip;</div>
@@ -4418,7 +4420,7 @@ document.addEventListener('DOMContentLoaded', boot);
           : '') +
         '<div class="sub" style="margin:14px 0 0;color:var(--dim2);border-top:1px solid var(--hair2);padding-top:10px">' +
           'It\u2019s a shortcut, not an app download \u2014 nothing to pay for, nothing from a store, and it updates itself. ' +
-          'Your sign-in comes with it, so you won\u2019t have to enter your code again.</div>';
+          'You\u2019ll sign in once inside the app \u2014 it keeps its own sign-in, separate from the browser.</div>';
     }
     ovl.querySelector('.box').innerHTML =
       '<h3>Save The Board to your Home Screen</h3>' +
