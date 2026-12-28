@@ -12,19 +12,20 @@ const RELAY = 'https://jarens-push.jarens-contests.workers.dev/espn?u=';
 const DIRECT_FIRST = /^https:\/\/sports\.core\.api\.espn\.com\//i;
 
 async function relayEspn(context, log) {
-  let n = 0, bad = 0, direct = 0;
+  let n = 0, bad = 0, direct = 0, directDown = false;   // some runners can't reach it at all: stop trying after one miss
   await context.route(/^https:\/\/([a-z0-9-]+\.)*espn\.com\//i, async (route) => {
     const req = route.request();
     if (req.method() !== 'GET') return route.continue();
-    if (DIRECT_FIRST.test(req.url())) {
+    if (DIRECT_FIRST.test(req.url()) && !directDown) {
       try {
-        const d = await fetch(req.url(), { signal: AbortSignal.timeout(20_000), headers: { Accept: 'application/json' } });
+        const d = await fetch(req.url(), { signal: AbortSignal.timeout(6_000), headers: { Accept: 'application/json' } });
         if (d.ok || d.status === 404) {
           const body = Buffer.from(await d.arrayBuffer());
           direct++;
           return await route.fulfill({ status: d.status, headers: { 'content-type': d.headers.get('content-type') || 'application/json', 'access-control-allow-origin': '*' }, body });
         }
-      } catch (e) {}
+        directDown = true;
+      } catch (e) { directDown = true; }
     }
     try {
       const r = await fetch(RELAY + encodeURIComponent(req.url()), { signal: AbortSignal.timeout(25_000) });
