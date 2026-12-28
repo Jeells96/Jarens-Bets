@@ -6111,26 +6111,28 @@ function renderGameBets(main) {
     const locks = all.filter(r => r.grade >= rowTh(r));
     const rate = gbRate(meta.rateKeys);
     const open = !!GB.open[k];
+    // A bet worth making: above this bet type's bar AND the bet type hits the
+    // Super Locks standard. Everything else stays visible but grayed.
+    const worth = !!(rate && rate.n >= 20 && rate.pct >= 80);
     html += '<div class="bcard" style="padding:12px 13px">' +
       '<div class="gbhead" data-k="' + k + '" style="cursor:pointer">' +
-        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
-          '<div style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d">' + meta.tag + ' <span style="color:rgba(255,255,255,.35);font-weight:600;font-size:.66rem">' + (open ? '▴' : '▾') + '</span></div>' +
-          (rate ? '<span style="font-size:.66rem;color:rgba(255,255,255,.5)">this bet type has hit <b style="color:#fff">' + rate.pct + '%</b> of the time (' + rate.h + '/' + rate.n + ')</span>' : '') + '</div>' +
-        '<div style="font-size:.66rem;color:rgba(255,255,255,.4);margin:2px 0 5px">Bet = ' + meta.what + ' · bet line: confidence <b style="color:#fff">' + th + '+</b></div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px">' +
+          '<div style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:' + (worth ? '#ff5d5d' : 'rgba(255,255,255,.45)') + '">' + meta.tag + ' <span style="color:rgba(255,255,255,.35);font-weight:600;font-size:.66rem">' + (open ? '▴' : '▾') + '</span></div>' +
+          (rate ? '<span style="font-size:.66rem;color:' + (worth ? '#3fd97a' : 'rgba(255,255,255,.45)') + '"><b>' + rate.pct + '%</b> · ' + rate.h + '/' + rate.n + '</span>' : '<span style="font-size:.66rem;color:rgba(255,255,255,.4)">no record yet</span>') + '</div>' +
       '</div>';
     if (!open) {
-      if (locks.length) html += locks.map(r => gbRowHtml(r, false)).join('');
-      else html += '<div style="font-size:.66rem;color:rgba(255,255,255,.4);padding:3px 0">No picks clear the bet line this week — tap to see every candidate.</div>';
+      if (locks.length) html += locks.map(r => gbRowHtml(r, !worth)).join('');
+      else html += '<div style="font-size:.66rem;color:rgba(255,255,255,.4);padding:3px 0">Nothing this week</div>';
     } else {
       let lineDrawn = false;
       html += all.map(r => {
-        const q = r.grade >= th;
+        const q = r.grade >= rowTh(r);
         let pre = '';
         if (!q && !lineDrawn) {
           lineDrawn = true;
           pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.56rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + th + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
         }
-        return pre + gbRowHtml(r, !q);
+        return pre + gbRowHtml(r, !q || !worth);
       }).join('');
       if (!lineDrawn) html += '<div style="font-size:.66rem;color:rgba(255,255,255,.4);padding:3px 0 0">Everyone shown clears the bet line.</div>';
     }

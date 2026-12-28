@@ -522,7 +522,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-29d';
+var BOARD_BUILD = '2026-12-29e';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -4393,7 +4393,13 @@ async function slPremiumLane(cfgs){
 }
 /* A Firestore doc as JSON (apps store theirs as one JSON string in "data"). */
 async function slReadJson(cfg, path){
-  var raw = await fsGetRaw(cfg, path);
+  /* The last good copy is kept on the phone: if the database can't answer
+     (free daily read limit, no signal), Super Locks shows that copy instead of
+     dropping the app's locks. Today's-picks docs still carry their date, so a
+     kept copy from another day never passes for today's slate. */
+  var raw = await fsGetRaw(cfg, path), kk = 'sl_' + cfg.p + '/' + path;
+  if (raw && raw.fields) KV.set(kk, JSON.stringify(raw));
+  else { var kept = await KV.get(kk); if (kept){ try { raw = JSON.parse(kept); } catch (e) {} } }
   if (!raw || !raw.fields) return null;
   if (raw.fields.data && raw.fields.data.stringValue){ try { return JSON.parse(raw.fields.data.stringValue); } catch (e){ return null; } }
   var f = fsFields(raw.fields);

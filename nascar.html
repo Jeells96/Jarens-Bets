@@ -157,13 +157,23 @@ function fbDocUrl(col, doc){
   return 'https://firestore.googleapis.com/v1/projects/' + FB.projectId +
     '/databases/(default)/documents/' + col + '/' + doc + '?key=' + FB.apiKey;
 }
+/* The small docs every open shows (records, bars, learned props, today's
+   picks) are kept on the phone: when the database can't answer (its free
+   daily read limit, no signal), the app shows the last copy instead of
+   going blank. Grading runs never use a kept copy. */
+const FB_KEEP = /^(allTime|learner|today|lockcfg|lab_cfg)$/;
+const FB_KEEP_ON = !/[?&](cron|lab)=/.test(location.search);
 async function fbRead(col, doc){
   if (!fbReady()) return null;
-  const res = await fetch(fbDocUrl(col, doc));
+  const kk = 'fbkeep_' + col + '/' + doc, keep = FB_KEEP_ON && FB_KEEP.test(doc);
+  let res;
+  try { res = await fetch(fbDocUrl(col, doc)); }
+  catch (e){ if (keep){ const c = localStorage.getItem(kk); if (c) return JSON.parse(c); } throw e; }
   if (res.status === 404) return null;
-  if (!res.ok) throw fbErr('read', res.status);
+  if (!res.ok){ if (keep){ const c = localStorage.getItem(kk); if (c) return JSON.parse(c); } throw fbErr('read', res.status); }
   const j = await res.json();
   const s = j.fields && j.fields.data && j.fields.data.stringValue;
+  if (keep && s){ try { localStorage.setItem(kk, s); } catch (e) {} }
   return s ? JSON.parse(s) : null;
 }
 async function fbWrite(col, doc, obj){

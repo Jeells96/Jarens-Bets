@@ -204,13 +204,23 @@ function fbDocUrl(col, doc){
     '/databases/(default)/documents/' + col + '/' + doc + '?key=' + FB.apiKey;
 }
 // Every doc is { data: <JSON string>, t: <ISO> } — trivial encode/decode.
+/* The small docs every open shows (records, bars, learned props, today's
+   picks) are kept on the phone: when the database can't answer (its free
+   daily read limit, no signal), the app shows the last copy instead of
+   going blank. Grading runs never use a kept copy. */
+const FB_KEEP = /^(allTime|learner|today|lockcfg|lab_cfg)$/;
+const FB_KEEP_ON = !/[?&](cron|lab)=/.test(location.search);
 async function fbRead(col, doc){
   if (!fbReady()) return null;
-  const res = await fetch(fbDocUrl(col, doc));
+  const kk = 'fbkeep_' + col + '/' + doc, keep = FB_KEEP_ON && FB_KEEP.test(doc);
+  let res;
+  try { res = await fetch(fbDocUrl(col, doc)); }
+  catch (e){ if (keep){ const c = localStorage.getItem(kk); if (c) return JSON.parse(c); } throw e; }
   if (res.status === 404) return null;
-  if (!res.ok) throw fbErr('read', res.status);
+  if (!res.ok){ if (keep){ const c = localStorage.getItem(kk); if (c) return JSON.parse(c); } throw fbErr('read', res.status); }
   const j = await res.json();
   const s = j.fields && j.fields.data && j.fields.data.stringValue;
+  if (keep && s){ try { localStorage.setItem(kk, s); } catch (e) {} }
   return s ? JSON.parse(s) : null;
 }
 async function fbWrite(col, doc, obj){
@@ -3324,16 +3334,18 @@ function renderBets(){
     const locks = all.filter(function(r){ return r.grade >= th; });
     const rate = catRate(k);
     const open = !!NB.open[k];
+    // A bet worth making: above this bet type's bar AND the bet type hits the
+    // Super Locks standard. Everything else stays visible but grayed.
+    const worth = !!(rate && rate.n >= 20 && rate.pct >= 80);
     html += '<div class="card">' +
       '<div class="nbhead" data-k="' + k + '" style="cursor:pointer">' +
-        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
-          '<div style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d">' + meta.tag + ' <span class="muted" style="font-weight:600;font-size:.66rem">' + (open ? '▴' : '▾') + '</span></div>' +
-          (rate ? '<span class="small muted">this bet type has hit <b style="color:var(--text,#fff)">' + rate.pct + '%</b> of the time (' + rate.hit + '/' + rate.n + ')' + avgLineHtml(rate) + '</span>' : '') + '</div>' +
-        '<div class="small muted" style="margin:2px 0 5px">Bet = ' + meta.what + ' · bet line: confidence <b style="color:var(--text,#fff)">' + th + '+</b></div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px">' +
+          '<div style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:' + (worth ? '#ff5d5d' : 'var(--muted,#8593a1)') + '">' + meta.tag + ' <span class="muted" style="font-weight:600;font-size:.66rem">' + (open ? '▴' : '▾') + '</span></div>' +
+          (rate ? '<span class="small" style="color:' + (worth ? 'var(--green,#39d98a)' : 'var(--muted,#8593a1)') + '"><b>' + rate.pct + '%</b> · ' + rate.hit + '/' + rate.n + avgLineHtml(rate) + '</span>' : '<span class="small muted">no record yet</span>') + '</div>' +
       '</div>';
     if (!open){
-      if (locks.length) html += locks.map(function(r){ return nbRowHtml(r, false); }).join('');
-      else html += '<div class="small muted" style="padding:3px 0">No picks clear the bet line — tap to see every candidate.</div>';
+      if (locks.length) html += locks.map(function(r){ return nbRowHtml(r, !worth); }).join('');
+      else html += '<div class="small muted" style="padding:3px 0">Nothing today</div>';
     } else {
       let lineDrawn = false;
       html += all.map(function(r){
@@ -3343,7 +3355,7 @@ function renderBets(){
           lineDrawn = true;
           pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.6rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + th + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
         }
-        return pre + nbRowHtml(r, !q);
+        return pre + nbRowHtml(r, !q || !worth);
       }).join('');
       if (!lineDrawn) html += '<div class="small muted" style="padding:3px 0 0">Everyone shown clears the bet line.</div>';
     }
