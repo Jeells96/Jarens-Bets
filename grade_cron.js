@@ -73,7 +73,7 @@ const APPS = key ? (key === 'notify' ? [ALL.notify] : [ALL[key], ALL.notify]) : 
       failures++;
       console.log('    FAILED to load: ' + e.message);
     } finally {
-      { const e = espn(); if (e.relayed || e.failed) console.log('    ESPN via Cloudflare: ' + e.relayed + ' request(s)' + (e.failed ? ', ' + e.failed + ' failed' : '')); }
+      { const e = espn(); if (e.relayed || e.failed || e.direct) console.log('    ESPN via Cloudflare: ' + e.relayed + ' request(s)' + (e.failed ? ', ' + e.failed + ' failed' : '') + (e.direct ? ' · DraftKings lines direct: ' + e.direct : '')); }
       await context.close();
     }
   }
