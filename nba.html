@@ -454,7 +454,7 @@ const CAT_META = {
   dkML:      { label: 'vs DK \u00b7 ML value',   th: 'dk', short: 'DK ML' },
   dkTotal:   { label: 'vs DK \u00b7 Total O/U',  th: 'dk', short: 'DK Tot' },
   dkSpread:  { label: 'vs DK \u00b7 Spread ATS', th: 'dk', short: 'DK ATS' },
-  dkTeamPts: { label: 'vs DK \u00b7 Team points O/U', th: 'dk', short: 'DK Team' },
+  dkTeamPts: { label: 'vs DK \u00b7 Team points O/U', th: 'dkprops', short: 'DK Team' },
   // Player props are graded only against DraftKings' real over/under line.
   dkPts:     { label: 'vs DK \u00b7 Player points O/U',   th: 'dkprops', short: 'DK Pts' },
   dkReb:     { label: 'vs DK \u00b7 Player rebounds O/U', th: 'dkprops', short: 'DK Reb' },
@@ -1810,7 +1810,7 @@ async function runCronGrade(){
           const tl = plines && plines['team:' + sd[0].id];
           if (!tl) continue;
           const c = sideChance(sd[1], tl.pts, proj.sigTeam || SIGMA_TEAMPTS_PRIOR);
-          if (c.conf >= lockTh('dk')) tlocks.push({ cat: 'dkTeamPts', gm: gm, desc: sd[0].abbr + ' ' + c.side + ' ' + tl.pts + ' team points (proj ' + sd[1] + ')', metric: c.conf });
+          if (c.conf >= lockTh('dkprops')) tlocks.push({ cat: 'dkTeamPts', gm: gm, desc: sd[0].abbr + ' ' + c.side + ' ' + tl.pts + ' team points (proj ' + sd[1] + ')', metric: c.conf });
         }
         for (const p of (proj.props || [])){
           const lean = dkPropLean(p, plines && plines[p.pid] && plines[p.pid][p.stat]);
@@ -2690,7 +2690,7 @@ function mybStripHtml(){
 
 const NB_META = {
   winner:    { tag: 'WINNER',           what: 'our pick wins the game', th: 'winner', mkt: 'winner' },
-  dkTeamPts: { tag: 'DK TEAM POINTS O/U', what: 'our over/under side of DraftKings’ team total wins', th: 'dk', dk: true },
+  dkTeamPts: { tag: 'DK TEAM POINTS O/U', what: 'our over/under side of DraftKings’ team total wins', th: 'dkprops', dk: true },
   dkPts:     { tag: 'DK PLAYER POINTS O/U',   what: 'our over/under side of DraftKings’ points line wins', th: 'dkprops', dk: true },
   dkReb:     { tag: 'DK PLAYER REBOUNDS O/U', what: 'our over/under side of DraftKings’ rebounds line wins', th: 'dkprops', dk: true },
   dkAst:     { tag: 'DK PLAYER ASSISTS O/U',  what: 'our over/under side of DraftKings’ assists line wins', th: 'dkprops', dk: true },
@@ -3144,8 +3144,8 @@ function renderSettings(){
 
     '<div class="card"><h2>Lock thresholds (min confidence %)</h2>' +
       thRow('winner', 'Winner') +
-      thRow('dk', 'vs DK game lines (ML value · total · spread · team points)') +
-      thRow('dkprops', 'Player props vs DK (chance of the over/under side)') +
+      thRow('dk', 'vs DK game lines (ML value · total · spread)') +
+      thRow('dkprops', 'Player props & team points vs DK (chance of the over/under side)') +
       '<div class="small muted" style="margin-top:6px">Raising these means fewer, stronger locks \u2014 the honest lever toward the 85% target. Any change re-grades every stored unit instantly.</div></div>' +
 
     '<div class="card"><h2>Projection tolerances (Model Lab only)</h2><div class="small muted" style="margin-bottom:4px">How close a projection must land to count as accurate when the Lab tunes the model. These are not bets and no record shown to members uses them.</div>' +
