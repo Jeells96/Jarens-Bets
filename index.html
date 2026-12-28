@@ -32,7 +32,7 @@
   --dim2:#5d6b78;
   --bulb:#f5b642;       /* amber chrome accent / LIVE */
   --mlb:#e2574c;        /* Diamond IQ lane */
-  --nfl:#4f9cf0;        /* Gridline lane */
+  --nfl:#3fd97a;        /* Gridline lane (green) */
   --nba:#f6863a; --nhl:#4cc9f0;        /* Hardwood IQ lane */
 }
 *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -162,14 +162,15 @@ body{
 .doors .vpill.sl .sl-t{ font-size:12px; }
 .doors .vpill.sl .sl-s{ font-size:7.5px; letter-spacing:.02em; }
 #cards{ display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:start; }
-#cards > .card:last-child:nth-child(odd){ grid-column:1 / -1; }
+#cards > .card.wide{ grid-column:1 / -1; }
 .card{ margin-bottom:0; border-radius:14px; }
+.card:hover{ transform:none; }   /* a tap leaves 'hover' stuck on phones */
 .logohead{ height:58px; padding:7px 10px; }
 .sporttag{ top:5px; right:6px; font-size:8px; padding:2px 5px; letter-spacing:.12em; }
 .freebadge{ top:5px; left:6px; font-size:8px; padding:3px 6px; }
 .cardbody{ padding:8px 9px 9px; }
 .tagline, .subcap, #sb-free{ display:none; }
-.sb{ padding:7px 8px 6px; border-radius:9px; }
+.sb{ padding:0; border:0; background:none; box-shadow:none; border-radius:0; }
 .sb .lab{ font-size:8px; letter-spacing:.14em; }
 .sb > .lab:first-child{ display:none; }
 .top3{ margin:0; }
@@ -193,6 +194,21 @@ body{
 .card.usefree .cta:not(.cta2), .card.usefree #sb-mlb{ display:none !important; }
 .card:not(.usefree) .cta2, .card:not(.usefree) #sb-free{ display:none !important; }
 .card.usefree #sb-free{ display:block !important; margin-top:0 !important; }
+/* Best bets: each tile's chip drops down that app's top bets under its row */
+.bbbtn{ position:relative; z-index:2; display:flex; width:100%; align-items:center; gap:6px;
+  background:var(--face); border:1px solid var(--hair2); border-radius:9px; padding:8px 9px;
+  color:var(--bone); font:inherit; font-size:12px; font-weight:800; cursor:pointer; text-align:left; }
+.bbbtn .bl{ flex:1; white-space:nowrap; }
+.bbbtn .pc{ font:700 17px/1 ui-monospace,Menlo,monospace; color:var(--lane); }
+.bbbtn .chev{ color:var(--dim2); font-size:10px; }
+.bbbtn .warn{ color:#ffb454; font-size:11px; }
+.bbbtn.on{ border-color:var(--lane); }
+.bbbtn.wait{ color:var(--dim); font-weight:600; }
+.bbpanel{ grid-column:1 / -1; background:var(--panel); border:1px solid var(--lane); border-radius:12px; padding:9px 12px 8px; }
+.bbpanel .sth{ display:flex; justify-content:space-between; align-items:baseline; gap:8px; font:700 10px/1.2 ui-monospace,Menlo,monospace;
+  letter-spacing:.16em; text-transform:uppercase; color:var(--lane); margin-bottom:4px; }
+.bbpanel .sth .age{ color:var(--dim2); letter-spacing:.04em; text-transform:none; font-weight:600; }
+.bbpanel .bbfoot{ font-size:10.5px; color:var(--dim2); padding-top:5px; }
 /* View stats dropdown */
 .statsbtn{ display:flex; width:100%; justify-content:space-between; align-items:center; margin:10px 0 0;
   background:var(--panel); border:1px solid var(--hair2); border-radius:12px; color:var(--bone);
@@ -204,11 +220,12 @@ body{
 .stapp .sth{ display:flex; justify-content:space-between; align-items:baseline; font:700 10px/1.2 ui-monospace,Menlo,monospace;
   letter-spacing:.16em; text-transform:uppercase; color:var(--lane); margin-bottom:3px; }
 .stapp .sth .age{ color:var(--dim2); letter-spacing:.04em; text-transform:none; font-weight:600; }
-.strow{ display:grid; grid-template-columns:1fr auto auto auto; gap:9px; align-items:baseline; padding:3px 0; font-size:13px; }
-.strow .l{ color:var(--bone); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.strow{ display:grid; grid-template-columns:1fr auto auto auto; gap:9px; align-items:baseline; padding:4px 0; font-size:13px; border-top:1px solid var(--hair2); }
+.strow:first-of-type{ border-top:0; }
+.strow .l{ color:var(--bone); line-height:1.25; }
 .strow .p{ font:700 14px/1 ui-monospace,Menlo,monospace; color:var(--lane); }
 .strow .x{ font:600 11px/1 ui-monospace,Menlo,monospace; color:var(--dim2); text-align:right; min-width:46px; }
-#cards > .card:last-child:nth-child(odd) .logohead{ height:46px; }
+#cards > .card.wide .logohead{ height:46px; }
 .btnbadge{ font-size:8px; padding:3px 5px; }
 
 /* ---------- add-to-home-screen ---------- */
@@ -432,10 +449,7 @@ body{
   </div>
 
   <main id="cards"><!-- cards injected --></main>
-  <div id="statswrap">
-    <button class="statsbtn" id="statsbtn" type="button"><span>&#128202; View stats &middot; top categories</span><span class="chev" id="statschev">&#9662;</span></button>
-    <div id="statsbox" style="display:none"></div>
-  </div>
+  <div id="statswrap"></div>
   <section id="superlocks" class="hidden" style="display:none"></section>
 
   <button id="a2hs-btn" type="button">
@@ -507,7 +521,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28n';
+var BOARD_BUILD = '2026-12-28p';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -827,9 +841,7 @@ async function fetchAccuracy(cfg){
 /* ---------- render ---------- */
 function cardShell(s){
   var freeReadout = (s.secondary && s.secondary.key === 'mlbfree') ?
-    '<div class="sb state" id="sb-free" style="margin-top:12px">' +
-      '<div class="lab">Free version · most accurate markets</div>' +
-      '<div class="readout"><div class="shimmer"></div></div></div>' : '';
+    '<div class="sb" id="sb-free"><button type="button" class="bbbtn wait" data-bb="mlbfree"><span class="bl">Best bets</span><span style="font-size:11px">\u2026</span><span class="chev">\u25be</span></button></div>' : '';
   var secondary = s.secondary ? (
     freeReadout +
     '<div class="subcap">' + esc(s.secondary.caption) + '</div>' +
@@ -845,9 +857,7 @@ function cardShell(s){
       '<span class="sporttag">' + esc(s.sport) + '</span></div>' +
     '<div class="cardbody">' +
       '<p class="tagline">' + esc(s.tagline) + '</p>' +
-      '<div class="sb state" id="sb-' + s.key + '">' +
-        '<div class="lab">Most accurate markets</div>' +
-        '<div class="readout"><div class="shimmer"></div></div></div>' +
+      '<div class="sb" id="sb-' + s.key + '"><button type="button" class="bbbtn wait" data-bb="' + s.key + '"><span class="bl">Best bets</span><span style="font-size:11px">\u2026</span><span class="chev">\u25be</span></button></div>' +
       '<a class="cta" href="' + esc(bust(s.url)) + '" data-app="' + s.key + '" target="_blank" rel="noopener">' +
         '<span>Open</span><span class="arrow">&rarr;</span></a>' +
       secondary +
@@ -877,30 +887,45 @@ function ageText(t){
   var ms = Date.now() - new Date(String(t)).getTime(); if (!isFinite(ms)) return '';
   var d = ms / 86400000; return 'graded ' + (d < 1 ? Math.max(1, Math.round(ms / 3600000)) + 'h' : Math.round(d) + 'd') + ' ago';
 }
+var BB_OPEN = null;   // which app's Best bets is dropped down
+function bbKey(siteKey){ return (siteKey === 'mlb' && useFreeMlb()) ? 'mlbfree' : siteKey; }
+/* The tile's chip: "Best bets 87% ▾" — the names live in the dropdown, so nothing is cut off. */
+function bbChip(siteKey){
+  var sb = document.getElementById('sb-' + (siteKey === 'mlbfree' ? 'free' : siteKey)); if (!sb) return;
+  var st = BOARD_STATS[siteKey], lead = st && st.markets && st.markets[0];
+  var stale = st && st.stale && isOwnerAccount();
+  sb.classList.remove('state');
+  sb.innerHTML = '<button type="button" class="bbbtn' + (lead ? '' : ' wait') + (BB_OPEN === siteKey ? ' on' : '') + '" data-bb="' + siteKey + '">' +
+    '<span class="bl">Best bets' + (stale ? ' <span class="warn" title="' + esc(ageText(st.t)) + '">\u26a0</span>' : '') + '</span>' +
+    (lead ? '<span class="pc">' + lead.pct + '%</span>' : '<span style="font-size:11px">' + (st ? 'syncing' : '\u2026') + '</span>') +
+    '<span class="chev">' + (BB_OPEN === siteKey ? '\u25b4' : '\u25be') + '</span></button>';
+}
 function renderStats(){
-  var box = document.getElementById('statsbox');
-  if (!box || box.style.display === 'none') return;
-  var owner = isOwnerAccount();
-  var html = SITES.filter(function(s){ return !s.hidden; }).map(function(s){
-    var key = (s.key === 'mlb' && useFreeMlb()) ? 'mlbfree' : s.key, st = BOARD_STATS[key];
-    var head = '<div class="sth"><span>' + esc(s.name + (key === 'mlbfree' ? ' Free' : '') + ' \u00b7 ' + s.sport) + '</span>' +
-      (owner && st && st.t ? '<span class="age">' + esc(ageText(st.t)) + '</span>' : '') + '</div>';
-    if (!st || !st.markets || !st.markets.length) return '<div class="stapp" style="--lane:' + s.lane + '">' + head + '<div class="strow"><span class="l" style="color:var(--dim)">' + (st ? 'Record syncing' : 'Loading\u2026') + '</span></div></div>';
-    return '<div class="stapp" style="--lane:' + s.lane + '">' + head + st.markets.map(function(m){
+  var old = document.getElementById('bbpanel'); if (old) old.remove();
+  document.querySelectorAll('.bbbtn').forEach(function(b){ var k = b.getAttribute('data-bb'); b.classList.toggle('on', k === BB_OPEN); b.querySelector('.chev').textContent = k === BB_OPEN ? '\u25b4' : '\u25be'; });
+  if (!BB_OPEN) return;
+  var site = SITES.filter(function(x){ return x.key === (BB_OPEN === 'mlbfree' ? 'mlb' : BB_OPEN); })[0];
+  var card = document.querySelector('.card[data-key="' + (site && site.key) + '"]'); if (!site || !card) return;
+  var st = BOARD_STATS[BB_OPEN], owner = isOwnerAccount();
+  var el = document.createElement('div'); el.id = 'bbpanel'; el.className = 'bbpanel';
+  el.style.setProperty('--lane', site.lane);
+  el.style.order = String(+card.getAttribute('data-row') * 20 + 15);   // right under this tile's row
+  el.innerHTML = '<div class="sth"><span>' + esc(site.name + (BB_OPEN === 'mlbfree' ? ' Free' : '')) + ' \u00b7 best bets</span>' +
+      (owner && st && st.t ? '<span class="age">' + esc(ageText(st.t)) + '</span>' : '') + '</div>' +
+    (st && st.markets && st.markets.length ? st.markets.map(function(m){
       return '<div class="strow"><span class="l">' + esc(m.label) + '</span><span class="p">' + m.pct + '%</span>' +
         '<span class="x">' + (m.px != null ? (m.px > 0 ? '+' + m.px : '\u2212' + Math.abs(m.px)) : '') + '</span>' +
         '<span class="x">' + m.hit + '/' + m.n + '</span></div>';
-    }).join('') + '</div>';
-  }).join('');
-  box.innerHTML = html + '<div style="font-size:11px;color:var(--dim2);padding-top:6px">% = how often the bet won · line = average DraftKings price it was graded at · won/total</div>';
+    }).join('') + '<div class="bbfoot">% = how often it won \u00b7 line = average DraftKings price \u00b7 won/total</div>'
+    : '<div class="strow"><span class="l" style="color:var(--dim)">' + (st && st.msg ? st.msg : 'Record syncing \u2014 check back after the next graded slate.') + '</span></div>');
+  document.getElementById('cards').appendChild(el);
 }
 function wireStats(){
-  var b = document.getElementById('statsbtn'); if (!b || b._w) return; b._w = 1;
-  b.addEventListener('click', function(){
-    var box = document.getElementById('statsbox'), open = box.style.display === 'none';
-    box.style.display = open ? '' : 'none';
-    document.getElementById('statschev').innerHTML = open ? '&#9652;' : '&#9662;';
-    renderStats();
+  var cards = document.getElementById('cards'); if (cards._bb) return; cards._bb = 1;
+  cards.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('.bbbtn'); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    var k = b.getAttribute('data-bb'); BB_OPEN = BB_OPEN === k ? null : k; renderStats();
   });
 }
 function fillResult(s, result){
@@ -910,30 +935,10 @@ function fillResult(s, result){
     var mk = result.data.markets;
     if (!BOARD_DK_OK) mk = mk.filter(function(m){ return !/\bDK\b|DraftKings|vs DK/i.test(m.label || ''); });
     sb.classList.remove('state');
-    BOARD_STATS[s.key] = { markets: mk, t: result.data.t }; renderStats();
-    var rows = mk.map(function(m, i){
-      return '<li class="t3row' + (i === 0 ? ' lead' : '') + '">' +
-        '<span class="rk">' + (i + 1) + '</span>' +
-        '<span class="mk">' + esc(m.label) + (m.px != null ? '<span class="avgpx" title="average DraftKings line these bets were graded at">avg ' + (m.px > 0 ? '+' + m.px : '\u2212' + Math.abs(m.px)) + '</span>' : '') + '</span>' +
-        '<span class="pc"><span class="num" data-v="' + m.pct + '">0</span>%</span>' +
-        '<span class="nn" title="' + m.hit + ' of ' + m.n + ' right · ' + m.miss + ' wrong">' + m.hit + '/' + m.n + '</span></li>';
-    }).join('');
-    var freshLine = '';
-    if (result.data.t){
-      var ageMs = Date.now() - new Date(String(result.data.t)).getTime();
-      var ageDays = ageMs / 86400000;
-      var ageTxt = ageDays < 1 ? Math.max(1, Math.round(ageMs / 3600000)) + 'h ago' : Math.round(ageDays) + 'd ago';
-      var staleAfter = s.key === 'nfl' ? 8 : 2.5; // weekly league vs daily leagues
-      var stale = ageDays > staleAfter;
-      freshLine = (stale && isOwnerAccount()) ? '<div class="lab" style="margin-top:4px;color:#ffb454" title="record last graded ' + ageTxt + '">\u26a0 graded ' + ageTxt + '</div>' : '';
-    }
-    sb.innerHTML =
-      '<div class="lab">Most accurate markets <span style="opacity:.6;font-weight:600">· % · right/total</span></div>' +
-      '<ol class="top3">' + rows + '</ol>' + freshLine;
-    var nums = sb.querySelectorAll('.num');
-    Array.prototype.forEach.call(nums, function(el, i){
-      setTimeout(function(){ countUp(el, +el.getAttribute('data-v')); }, REDUCE ? 0 : i * 120);
-    });
+    var stale = false;
+    if (result.data.t){ var ageDays = (Date.now() - new Date(String(result.data.t)).getTime()) / 86400000; stale = ageDays > (s.key === 'nfl' ? 8 : 2.5); }
+    BOARD_STATS[s.key] = { markets: mk, t: result.data.t, stale: stale };
+    bbChip(s.key); renderStats();
     return;
   }
   // Honest non-numeric states — direction, not apology, per the copy voice.
@@ -942,8 +947,7 @@ function fillResult(s, result){
   else if (result.blocked) msg = '<span class="k">Record is private.</span> Allow public read on this app\u2019s summary doc to show it here.';
   else if (result.missing || result.unreadable) msg = '<span class="k">Record syncing.</span> Check back after the next graded slate.';
   else msg = '<span class="k">Record briefly unavailable.</span> ' + esc(result.error || 'Try again shortly.');
-  sb.innerHTML = '<div class="lab">Most accurate markets</div>' +
-    '<div class="readout"><div class="statemsg">' + msg + '</div></div>';
+  BOARD_STATS[s.key] = { markets: [], msg: msg }; bbChip(s.key); renderStats();
 }
 
 // Free-tier top-3: reuses the Board's own freeRates engine over shared_history
@@ -954,10 +958,7 @@ var FREE_TOP_LABELS = { hits: 'Batter hits', tb: 'Total bases', hr: 'Home runs',
 async function fillFreeTop3(){
   var sb = document.getElementById('sb-free');
   if (!sb) return;
-  var setMsg = function(html){
-    sb.innerHTML = '<div class="lab">Free version · most accurate markets</div>' +
-      '<div class="readout"><div class="statemsg">' + html + '</div></div>';
-  };
+  var setMsg = function(html){ BOARD_STATS.mlbfree = { markets: [], msg: html }; bbChip('mlbfree'); renderStats(); };
   try {
     var locksRaw = (await adminGetDoc('locks')) || {};
     var locks = {}; Object.keys(FREE_TOP_DEF).forEach(function(k){ locks[k] = (typeof locksRaw[k] === 'number') ? locksRaw[k] : FREE_TOP_DEF[k]; });
@@ -968,21 +969,8 @@ async function fillFreeTop3(){
     var top = rankMarkets(rows, 3);
     if (!top.length){ setMsg('<span class="k">Record syncing.</span> Free rates appear after the next graded slate.'); return; }
     sb.classList.remove('state');
-    BOARD_STATS.mlbfree = { markets: top, t: null }; renderStats();
-    var lis = top.map(function(m, i){
-      return '<li class="t3row' + (i === 0 ? ' lead' : '') + '">' +
-        '<span class="rk">' + (i + 1) + '</span>' +
-        '<span class="mk">' + esc(m.label) + '</span>' +
-        '<span class="pc"><span class="num" data-v="' + m.pct + '">0</span>%</span>' +
-        '<span class="nn" title="' + m.hit + ' of ' + m.n + ' right · ' + m.miss + ' wrong">' + m.hit + '/' + m.n + '</span></li>';
-    }).join('');
-    sb.innerHTML =
-      '<div class="lab" style="color:var(--dim)">Free version <span style="opacity:.7">· lighter model · % · right/total</span></div>' +
-      '<ol class="top3">' + lis + '</ol>';
-    var nums = sb.querySelectorAll('.num');
-    Array.prototype.forEach.call(nums, function(el, i){
-      setTimeout(function(){ countUp(el, +el.getAttribute('data-v')); }, REDUCE ? 0 : i * 120);
-    });
+    BOARD_STATS.mlbfree = { markets: top, t: null };
+    bbChip('mlbfree'); renderStats();
   } catch (e){ setMsg('<span class="k">Record briefly unavailable.</span> Try again shortly.'); }
 }
 
@@ -1222,6 +1210,11 @@ async function refreshRecords(){
 async function boot(){
   var cards = SITES.filter(function(s){ return !s.hidden; });
   document.getElementById('cards').innerHTML = cards.map(cardShell).join('');
+  // grid order: two tiles a row; a lone last tile spans the row; a dropdown slots in under its row
+  Array.prototype.forEach.call(document.querySelectorAll('#cards > .card'), function(c, i, all){
+    var row = Math.floor(i / 2); c.setAttribute('data-row', row); c.style.order = String(row * 20 + (i % 2) * 5);
+    if (i === all.length - 1 && i % 2 === 0) c.classList.add('wide');
+  });
   wireStats();
 
   // Enter -> open the app inside the Board. Modifier/middle click and long-press
@@ -4556,7 +4549,6 @@ function showView(which){
   var isSuper = which === 'super';
   if (isSuper && !superLocksAllowed()){ showDeniedNote('superlocks'); return; } // locked — pitch the upgrade
   document.getElementById('cards').style.display = isSuper ? 'none' : '';
-  document.getElementById('statswrap').style.display = isSuper ? 'none' : '';
   document.getElementById('superlocks').style.display = isSuper ? '' : 'none';
   var vsp = document.getElementById('vSuper');
   vsp.classList.toggle('on', isSuper);
