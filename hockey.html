@@ -129,13 +129,32 @@ function puckChance(eH, eA, spreadHome){       // P(our side covers DraftKings' 
 /* DraftKings' 1st-period total, free from ESPN's odds feed (provider 100);
    finished games keep their closing pre-game line, so history grades too. */
 const FB_DKP = 'nhl_dkprops';         // nhl_dkprops/2026-12-26 = { date, games: { eventId: { p1: 1.5 } } }
+/* ESPN keeps DraftKings' last LIVE (in-game) number on a prop once its game
+   starts, so a finished game's "current" line can already know the result.
+   Only pre-game numbers count: a prop last updated after tip-off reads its
+   opening line and price instead. Tip-off unknown -> opening, to be safe. */
+async function espnTipTime(sport, eid){
+  try {
+    const r = await fetch('https://sports.core.api.espn.com/v2/sports/' + sport + '/events/' + eid + '/competitions/' + eid, { cache: 'no-store' });
+    if (r.ok){ const d = (await r.json()).date; if (d) return String(d); }
+  } catch (e) {}
+  return null;
+}
+function dkPreGame(it, tip){
+  const o = (it.odds && it.odds.american) || {};
+  const after = !tip || !!(it.lastUpdated && String(it.lastUpdated) > tip);
+  const t = after ? (it.open && it.open.target) : (it.current && it.current.target);
+  const line = t ? +t.value : NaN, am = after ? +o.open : +o.value;
+  return isFinite(line) ? { line: line, am: isFinite(am) ? am : null, after: after } : null;
+}
 async function fetchDkLines(eid){
+  const tip = await espnTipTime('hockey/leagues/nhl', eid);
   const r = await fetch('https://sports.core.api.espn.com/v2/sports/hockey/leagues/nhl/events/' + eid + '/competitions/' + eid + '/odds/100/propBets?limit=1000', { cache: 'no-store' });
   if (r.status === 404) return {};
   if (!r.ok) throw new Error('ESPN props ' + r.status);
   const j = await r.json(), out = {};
   for (const it of (j.items || [])){
-    if (it.type && it.type.name === '1st Period Total Goals' && it.current && it.current.target && isFinite(+it.current.target.value)) out.p1 = +it.current.target.value;
+    if (it.type && it.type.name === '1st Period Total Goals'){ const pg = dkPreGame(it, tip); if (pg) out.p1 = pg.line; }
   }
   // The game's own DraftKings lines (closing, once it's final): total, home puck line, moneylines
   try {

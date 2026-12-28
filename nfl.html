@@ -5463,7 +5463,26 @@ const NFL_LINES_COL = 'nfl_dkprops';   // nfl_dkprops/2026_W05 = { season, week,
 const NFL_PROP_TYPES = { 'Total Passing Yards (incl. overtime)': 'pass', 'Total Rushing Yards (incl. overtime)': 'rush', 'Total Receiving Yards (incl. overtime)': 'rec' };
 const TOTAL_SIGMA = 13.5;     // SD of an NFL game total around a fair line
 const TEAM_PTS_SIGMA = 9.5;   // SD of one team's points
+/* ESPN keeps DraftKings' last LIVE (in-game) number on a prop once its game
+   starts, so a finished game's "current" line can already know the result.
+   Only pre-game numbers count: a prop last updated after tip-off reads its
+   opening line and price instead. Tip-off unknown -> opening, to be safe. */
+async function espnTipTime(sport, eid){
+  try {
+    const r = await fetch('https://sports.core.api.espn.com/v2/sports/' + sport + '/events/' + eid + '/competitions/' + eid, { cache: 'no-store' });
+    if (r.ok){ const d = (await r.json()).date; if (d) return String(d); }
+  } catch (e) {}
+  return null;
+}
+function dkPreGame(it, tip){
+  const o = (it.odds && it.odds.american) || {};
+  const after = !tip || !!(it.lastUpdated && String(it.lastUpdated) > tip);
+  const t = after ? (it.open && it.open.target) : (it.current && it.current.target);
+  const line = t ? +t.value : NaN, am = after ? +o.open : +o.value;
+  return isFinite(line) ? { line: line, am: isFinite(am) ? am : null, after: after } : null;
+}
 async function fetchNflLines(eid) {
+  const tip = await espnTipTime('football/leagues/nfl', eid);
   const base = 'https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/events/' + eid + '/competitions/' + eid + '/odds';
   const out = { players: {}, team: {} };
   const idOf = ref => (String((ref && ref.$ref) || '').match(/\/(?:athletes|teams)\/(\d+)/) || [])[1];
@@ -5474,7 +5493,7 @@ async function fetchNflLines(eid) {
     const j = await r.json();
     for (const it of (j.items || [])) {
       const t = it.type && it.type.name;
-      const v = it.current && it.current.target ? +it.current.target.value : NaN;
+      const pg = dkPreGame(it, tip), v = pg ? pg.line : NaN;
       if (!isFinite(v)) continue;
       if (NFL_PROP_TYPES[t] && it.athlete) { const id = idOf(it.athlete); if (id) (out.players[id] = out.players[id] || {})[NFL_PROP_TYPES[t]] = v; }
       else if (t === 'Team Total Points' && it.team) { const id = idOf(it.team); if (id) out.team[id] = v; }
