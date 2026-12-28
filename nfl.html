@@ -1508,7 +1508,7 @@ async function runLab() {
     }
     const TH = { winner: lockTh('winner'), total: lockTh('lines'), teamPts: lockTh('lines'), teamYds: lockTh('lines'),
       playerYds: lockTh('yards'), anytimeTd: lockTh('anytimeTd'), firstTd: lockTh('firstTd'),
-      dkSpread: lockTh('dk'), playerRecCnt: lockTh('dk'), playerPassTd: lockTh('dk'), dkOuTotal: lockTh('dk'), dkTeamPts: lockTh('dk'), dkYds: lockTh('dk') };
+      dkSpread: lockTh('dk'), playerRecCnt: lockTh('dk'), playerPassTd: lockTh('dk'), dkOuTotal: lockTh('dkou'), dkTeamPts: lockTh('dkou'), dkYds: lockTh('dkou') };
     const rate = arr => { let h = 0; arr.forEach(x => { if (x[1]) h++; }); return arr.length ? { hit: h, n: arr.length, pct: Math.round(1000 * h / arr.length) / 10 } : null; };
     const base = {}, best = {}; let anyFwd = false;
     for (const cat of LAB_CATS) {
@@ -1626,6 +1626,7 @@ const LOCK_DEFAULTS = {
   yards: 0,        // min model confidence % for player yard props
   lines: 0,        // min model confidence % for totals / scores / team yards
   dk: 55,          // min cover probability % for ATS (DK spread) picks
+  dkou: 70,        // min chance % for an OVER/UNDER of a DK points/yards line to count as a lock
 };
 // Hit tolerances — what counts as "correct" for score/yardage projections.
 // Editable in Settings and tunable to a target success rate, exactly like
@@ -3658,7 +3659,7 @@ function buildBetSearchResults(query) {
   if (!matches.length) return '<div class="gb-empty">No bets match "' + escapeHtml(query) + '".</div>';
   return matches.map(r => {
     const gr = Math.round(calGrade(r.cat, r.conf));
-    const isLock = gr >= lockTh('dk');
+    const isLock = gr >= lockTh('dkou');
     const done = r.completed && r.actual != null;
     const actualCell = done
       ? '<div class="prop-actual ' + (r.hit === true ? 'hit' : r.hit === false ? 'miss' : 'na') + '"><span class="cell-lbl">act</span>' + r.actual + '</div>'
@@ -4042,7 +4043,7 @@ function renderPropsSection(g, proj, isOpen, expanded) {
           const dkL = dlG && dlG.players && dlG.players[String(p.id)] ? dlG.players[String(p.id)][stat] : null;
           const ou = dkL != null && projYds > 0 ? ouCall(projYds, dkL, pc.sigma, g.completed ? null : inj) : null;
           const hit = ou && g.completed ? ouResult(ou.lean, actual, dkL) : null;
-          const ouLock = !!ou && calGrade(DK_YDS_CAT[stat], ou.conf) >= lockTh('dk');
+          const ouLock = !!ou && calGrade(DK_YDS_CAT[stat], ou.conf) >= lockTh('dkou');
           const rowKey = 'pp-' + pos + '-' + p.id + '-' + stat;
           const isRowOpen = !!expanded[rowKey];
           const baseKey = stat + 'Yds';
@@ -4422,11 +4423,11 @@ const CAT_META = {
   dkSpread:   { label: 'ATS (DK Spread)',     th: 'dk',        short: 'ATS' },
   playerRecCnt: { label: 'Receptions O/U (DK line)', th: 'dk',  short: 'Receptions' },
   playerPassTd: { label: 'QB Pass TDs O/U (DK line)', th: 'dk', short: 'Pass TDs' },
-  dkOuTotal:  { label: 'Game Total O/U (DK line)',  th: 'dk', short: 'Total O/U' },
-  dkTeamPts:  { label: 'Team Points O/U (DK line)', th: 'dk', short: 'Team pts O/U' },
-  dkPassYds:  { label: 'Pass Yds O/U (DK line)',    th: 'dk', short: 'Pass yds O/U' },
-  dkRushYds:  { label: 'Rush Yds O/U (DK line)',    th: 'dk', short: 'Rush yds O/U' },
-  dkRecYds:   { label: 'Rec Yds O/U (DK line)',     th: 'dk', short: 'Rec yds O/U' },
+  dkOuTotal:  { label: 'Game Total O/U (DK line)',  th: 'dkou', short: 'Total O/U' },
+  dkTeamPts:  { label: 'Team Points O/U (DK line)', th: 'dkou', short: 'Team pts O/U' },
+  dkPassYds:  { label: 'Pass Yds O/U (DK line)',    th: 'dkou', short: 'Pass yds O/U' },
+  dkRushYds:  { label: 'Rush Yds O/U (DK line)',    th: 'dkou', short: 'Rush yds O/U' },
+  dkRecYds:   { label: 'Rec Yds O/U (DK line)',     th: 'dkou', short: 'Rec yds O/U' },
 };
 function betCatKeys() { return Object.keys(CAT_META).filter(k => !CAT_META[k].hide); }
 function catDesc(k) {
@@ -5707,9 +5708,9 @@ function mybStripHtml(){
 
 const GB_META = {
   winner:   { tag: 'WINNER',      what: 'our pick wins the game', th: 'winner', rateKeys: ['winner'] },
-  dkOuTotal:{ tag: 'GAME TOTAL O/U', what: 'our OVER/UNDER side of DraftKings’ game total wins', th: 'dk', rateKeys: ['dkOuTotal'] },
-  dkTeamPts:{ tag: 'TEAM POINTS O/U', what: 'our OVER/UNDER side of DraftKings’ team total wins', th: 'dk', rateKeys: ['dkTeamPts'] },
-  dkYds:    { tag: 'PLAYER YARDS O/U', what: 'our OVER/UNDER side of DraftKings’ yards line wins', th: 'dk', rateKeys: ['dkPassYds', 'dkRushYds', 'dkRecYds'] },
+  dkOuTotal:{ tag: 'GAME TOTAL O/U', what: 'our OVER/UNDER side of DraftKings’ game total wins', th: 'dkou', rateKeys: ['dkOuTotal'] },
+  dkTeamPts:{ tag: 'TEAM POINTS O/U', what: 'our OVER/UNDER side of DraftKings’ team total wins', th: 'dkou', rateKeys: ['dkTeamPts'] },
+  dkYds:    { tag: 'PLAYER YARDS O/U', what: 'our OVER/UNDER side of DraftKings’ yards line wins', th: 'dkou', rateKeys: ['dkPassYds', 'dkRushYds', 'dkRecYds'] },
   anytimeTd:{ tag: 'ANYTIME TD',  what: 'the player scores a touchdown', th: 'anytimeTd', rateKeys: ['anytimeTd'] },
   firstTd:  { tag: 'FIRST TD',    what: 'the player scores the game’s first touchdown', th: 'firstTd', rateKeys: ['firstTd'] },
   dkSpread: { tag: 'SPREAD (ATS)', what: 'our side covers the real DraftKings spread', th: 'dk', rateKeys: ['dkSpread'] },
@@ -6657,7 +6658,7 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
             for (const r of lineBetsNow) {
               if (String(r.gameId) !== String(g.id)) continue;
               const gr = Math.round(calGrade(r.cat, r.conf));
-              if (gr >= lockTh('dk')) tlocks.push({ cat: r.cat, gm: gmTag, desc: lineBetDesc(r), metric: gr });
+              if (gr >= lockTh('dkou')) tlocks.push({ cat: r.cat, gm: gmTag, desc: lineBetDesc(r), metric: gr });
             }
             // ATS — only when a REAL DraftKings spread is stored for this game
             const dkHS = dkHomeSpreadFor(g);

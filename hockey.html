@@ -107,7 +107,7 @@ const CAT_META = {
   dkML:   { label: 'vs DK · ML value',    th: 'dk',     short: 'DK ML' },
   dkTotal:{ label: 'vs DK · Total O/U',   th: 'dk',     short: 'DK Tot' },
   dkPuck: { label: 'vs DK · Puck Line',   th: 'dk',     short: 'DK Puck' },
-  dkP1:   { label: 'vs DK · 1st period O/U', th: 'dk',   short: 'DK P1' }
+  dkP1:   { label: 'vs DK · 1st period O/U', th: 'dkou', short: 'DK P1' }
 };
 function betCats(){ return Object.keys(CAT_META).filter(function(k){ return !CAT_META[k].hide; }); }
 /* Chances against a real line, from the model's expected goals (Poisson).
@@ -192,7 +192,7 @@ function dkP1Unit(rec, proj, lines){
     desc: c.side + ' ' + lines.p1 + ' 1st-period goals (proj ' + proj.p1 + ') → ' + a1 };
 }
 const TOL_KEY_BY_CAT = { total: 'goals', p1: 'p1' };
-const LOCK_DEFAULTS = { winner: 58, lines: 0, props: 40, dk: 0 };
+const LOCK_DEFAULTS = { winner: 58, lines: 0, props: 40, dk: 0, dkou: 70 };  // dkou: over/unders vs DK lines
 const TOL_DEFAULTS = { goals: 1, p1: 1 };
 const HOME_BUMP = 0.12;   // home-ice goals bump
 const PYTH_EX = 2.2;      // hockey Pythagorean exponent
@@ -862,7 +862,7 @@ const HB_META = {
   dkML:   { tag: 'DK MONEYLINE VALUE', what: 'our pick wins where our odds beat DraftKings’ implied price', th: 'dk', dk: true },
   dkTotal:{ tag: 'DK TOTAL O/U',     what: 'our OVER/UNDER lean beats DraftKings’ posted total', th: 'dk', dk: true },
   dkPuck: { tag: 'DK PUCK LINE',     what: 'our picked side covers the DraftKings puck line', th: 'dk', dk: true },
-  dkP1:   { tag: 'DK 1ST PERIOD O/U', what: 'our over/under side of DraftKings’ 1st-period goals line wins', th: 'dk', dk: true }
+  dkP1:   { tag: 'DK 1ST PERIOD O/U', what: 'our over/under side of DraftKings’ 1st-period goals line wins', th: 'dkou', dk: true }
 };
 function hbName(n, tok){ return '<b class="hbname" data-tok="' + tok + '" style="cursor:pointer;border-bottom:1px dotted var(--dim,#8593a1)">' + esc(n) + '</b>'; }
 function hbMark(ok, extra){ if (ok == null) return ''; return ' <span class="' + (ok ? 'rate-good' : 'rate-bad') + '">' + (extra != null ? esc(String(extra)) + ' ' : '') + (ok ? '✓' : '✗') + '</span>'; }
@@ -1130,7 +1130,7 @@ function minDate(a, b){ return a < b ? a : b; }
 function renderSettings(){
   const el = $id('tab-settings');
   el.innerHTML = '<div class="card"><h2>Lock grades</h2>' +
-    '<div class="small">Winner ≥ <b>' + lockTh('winner') + '%</b> · Players ≥ <b>' + lockTh('props') + '%</b> · vs DraftKings lines ≥ <b>' + lockTh('dk') + '%</b> chance</div>' +
+    '<div class="small">Winner ≥ <b>' + lockTh('winner') + '%</b> · Players ≥ <b>' + lockTh('props') + '%</b> · vs DraftKings lines ≥ <b>' + lockTh('dk') + '%</b> · 1st-period O/U ≥ <b>' + lockTh('dkou') + '%</b> chance</div>' +
     '<div class="small dim" style="margin-top:8px">These are league-wide, managed from The Board’s settings (with a success-rate preview). Changes reach every device automatically.</div></div>' +
     '<div class="card"><h2>Data</h2><div class="small">' + allRecDates().length + ' stored dates on this device · cloud sync is automatic on open.</div>' +
     '<div class="row" style="margin-top:8px"><button class="btn ghost" id="rebuildBtn">Rebuild grades</button></div>' +
@@ -1526,7 +1526,7 @@ async function runCronGrade(){
           try { tl = await fetchDkLines(gg.id); } catch (e) {}
           if (tl && tl.p1 != null){
             const c = overUnderChance(proj.p1, tl.p1);
-            if (c.conf >= lockTh('dk')) tlocks.push({ cat: 'dkP1', gm: gm, desc: c.side + ' ' + tl.p1 + ' 1st-period goals (proj ' + proj.p1 + ')', metric: c.conf });
+            if (c.conf >= lockTh('dkou')) tlocks.push({ cat: 'dkP1', gm: gm, desc: c.side + ' ' + tl.p1 + ' 1st-period goals (proj ' + proj.p1 + ')', metric: c.conf });
           }
           for (const pr of (proj.props || [])){
             if (pr.goalConf >= lockTh('props')) tlocks.push({ cat: 'goal', gm: gm, desc: pr.name + ' (' + pr.ab + ') — anytime goal', metric: pr.goalConf });

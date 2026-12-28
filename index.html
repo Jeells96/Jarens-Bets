@@ -437,7 +437,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28e';
+var BOARD_BUILD = '2026-12-28f';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -1902,9 +1902,9 @@ var PREM_KNOBS = [
 ];
 var FREE_KNOBS = [['hits','Batter hits'],['tb','Total bases'],['hr','Home runs'],['bb','Batter walks'],['bbat','Batter strikeouts'],['k','Pitcher strikeouts'],['pbb','Pitcher walks'],['hrLine','HR line'],['gnoHR','No-HR game'],['gmultiHR','Multi-HR game']];
 var NBA_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['dk','vs DK game lines (ML \u00b7 total \u00b7 spread \u00b7 team pts) \u00b7 lock \u2265 % chance'],['dkprops','vs DK player props O/U \u00b7 lock \u2265 % chance'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['stat','Model Lab only \u00b7 stat tolerance \u00b1'],['cnt','Model Lab only \u00b7 count tolerance \u00b1']];
-var ICE_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['props','Goal/point scorers \u00b7 lock \u2265 %'],['dk','vs DK lines (ML \u00b7 total \u00b7 puck line \u00b7 1st period) \u00b7 lock \u2265 % chance'],['goals','Model Lab only \u00b7 total tolerance \u00b1'],['p1','Model Lab only \u00b7 1st-period tolerance \u00b1']];
+var ICE_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['props','Goal/point scorers \u00b7 lock \u2265 %'],['dk','vs DK lines (ML \u00b7 total \u00b7 puck line) \u00b7 lock \u2265 % chance'],['dkou','1st-period O/U vs DK \u00b7 lock \u2265 % chance'],['goals','Model Lab only \u00b7 total tolerance \u00b1'],['p1','Model Lab only \u00b7 1st-period tolerance \u00b1']];
 var NASCAR_KNOBS = [['winner','Race winner \u00b7 show \u2265 %'],['top5','Top 5 \u00b7 lock \u2265 %'],['top10','Top 10 \u00b7 lock \u2265 %'],['top15','Top 15 \u00b7 lock \u2265 %'],['h2h','Head-to-head \u00b7 lock \u2265 %']];
-var NFL_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['anytimeTd','Anytime TD \u00b7 lock \u2265 %'],['firstTd','First TD \u00b7 lock \u2265 %'],['dk','vs DK lines (ATS \u00b7 totals \u00b7 team points \u00b7 yards \u00b7 receptions \u00b7 pass TDs) \u00b7 lock \u2265 % chance'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['yds','Model Lab only \u00b7 yards tolerance \u00b1']];
+var NFL_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['anytimeTd','Anytime TD \u00b7 lock \u2265 %'],['firstTd','First TD \u00b7 lock \u2265 %'],['dk','vs DK lines (ATS \u00b7 receptions \u00b7 pass TDs) \u00b7 lock \u2265 % chance'],['dkou','Totals \u00b7 team points \u00b7 yards O/U vs DK \u00b7 lock \u2265 % chance'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['yds','Model Lab only \u00b7 yards tolerance \u00b1']];
 var PREVIEW_CACHE = {};
 async function listAllDocs(cfg, coll){
   var out = [], tok = '';
@@ -2027,7 +2027,7 @@ function nbaRates(units, th, tol){
 // stored as {data:<json>}). Mirrors hockey.html unitQualifies/unitHit exactly.
 /* Icing's bet types: winner, goal/point scorers (yes/no), and lines graded
    against DraftKings. Its old ±T total and 1st-period checks are not bets. */
-var ICE_TH_MAP = { winner:'winner', goal:'props', point:'props', dkML:'dk', dkTotal:'dk', dkPuck:'dk', dkP1:'dk' };
+var ICE_TH_MAP = { winner:'winner', goal:'props', point:'props', dkML:'dk', dkTotal:'dk', dkPuck:'dk', dkP1:'dkou' };
 var ICE_LABELS = { winner: 'Winner', goal: 'Goal scorer', point: 'Point scorer', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkPuck: 'vs DK puck line', dkP1: 'vs DK 1st period' };
 function iceRates(units, th, tol){
   var TH = ICE_TH_MAP;
@@ -2061,7 +2061,7 @@ function nascarRates(units, th){
 /* Gridline's bet types. Points and yards are only ever OVER/UNDER of
    DraftKings' real line (dk*); its old ±T bands are not bets and never count. */
 var NFL_TH_MAP = { winner:'winner', anytimeTd:'anytimeTd', firstTd:'firstTd', dkSpread:'dk', playerRecCnt:'dk', playerPassTd:'dk',
-  dkOuTotal:'dk', dkTeamPts:'dk', dkPassYds:'dk', dkRushYds:'dk', dkRecYds:'dk' };
+  dkOuTotal:'dkou', dkTeamPts:'dkou', dkPassYds:'dkou', dkRushYds:'dkou', dkRecYds:'dkou' };
 var NFL_LABELS = { winner:'Winner', anytimeTd:'Anytime TD', firstTd:'First TD', dkSpread:'ATS (DK spread)', dkOuTotal:'Game total O/U vs DK', dkTeamPts:'Team points O/U vs DK',
   dkPassYds:'Pass yds O/U vs DK', dkRushYds:'Rush yds O/U vs DK', dkRecYds:'Rec yds O/U vs DK', playerRecCnt:'Receptions O/U vs DK', playerPassTd:'Pass TDs O/U vs DK' };
 function nflRates(units, th, tol){
@@ -2668,9 +2668,9 @@ async function openSettingsPanel(){
 
   var PREM_DEF = { lock: 0.78, hrLock: 0.10, gmLock: 0, kbLock: 0.75, bbbLock: 0.45, kEdge: 0.45, bbEdge: 0.25, tbEdge: 0.45, gtEdge: 0.6, phEdge: 0.9, grEdge: 0.75 };
   var FREE_DEF = { hits: 79.5, tb: 72, hr: 72, bb: 72, k: 72, pbb: 72, bbat: 72, hrLine: 72, gnoHR: 72, gmultiHR: 72 };
-  var NBA_TH_DEF = { winner: 60, dk: 0, dkprops: 0 }, NBA_TOL_DEF = { pts: 4, stat: 3, cnt: 1 };
-  var NFL_TH_DEF = { winner: 55, anytimeTd: 50, firstTd: 0, yards: 0, lines: 0, dk: 55 }, NFL_TOL_DEF = { pts: 3, yds: 10 };
-  var ICE_TH_DEF = { winner: 58, props: 40, dk: 0 }, ICE_TOL_DEF = { goals: 1, p1: 1 };
+  var NBA_TH_DEF = { winner: 60, dk: 0, dkprops: 70 }, NBA_TOL_DEF = { pts: 4, stat: 3, cnt: 1 };
+  var NFL_TH_DEF = { winner: 55, anytimeTd: 50, firstTd: 0, yards: 0, lines: 0, dk: 55, dkou: 70 }, NFL_TOL_DEF = { pts: 3, yds: 10 };
+  var ICE_TH_DEF = { winner: 58, props: 40, dk: 0, dkou: 70 }, ICE_TOL_DEF = { goals: 1, p1: 1 };
   var NASCAR_TH_DEF = { winner: 0, top5: 45, top10: 58, top15: 68, h2h: 60 };
   var premCfg = {}; Object.keys(PREM_DEF).forEach(function(k){ premCfg[k] = (premCfgRaw && typeof premCfgRaw[k] === 'number') ? premCfgRaw[k] : PREM_DEF[k]; });
   var freeCfg = {}; Object.keys(FREE_DEF).forEach(function(k){ freeCfg[k] = (typeof freeLocks[k] === 'number') ? freeLocks[k] : FREE_DEF[k]; });
@@ -3839,7 +3839,7 @@ async function openSettingsPanel(){
       NFL_TH_MAP,
       {},
       tolVals, 'm', 'c', 'a', 'h');
-    var L = { winner:'Winner lock %', dk:'vs DK lines lock %', anytimeTd:'Anytime TD lock %', firstTd:'First TD lock %' };
+    var L = { winner:'Winner lock %', dk:'vs DK lines lock %', dkou:'O/U vs DK lock %', anytimeTd:'Anytime TD lock %', firstTd:'First TD lock %' };
     return '<div class="hint" style="padding:6px 0 2px">to hit ' + target + '% at the current tolerances</div>' +
       Object.keys(L).map(function(k){ return suggRow(L[k], solveTarget(pools[k] || [], target)); }).join('');
   });
@@ -3850,7 +3850,7 @@ async function openSettingsPanel(){
       ICE_TH_MAP,
       {},
       tolVals, 'metric', 'cat', 'adelta', 'hit');
-    var L = { winner:'Winner lock %', props:'Goal/point scorers lock %', dk:'vs DK lines lock %' };
+    var L = { winner:'Winner lock %', props:'Goal/point scorers lock %', dk:'vs DK lines lock %', dkou:'1st-period O/U lock %' };
     return '<div class="hint" style="padding:6px 0 2px">to hit ' + target + '% at the current tolerances</div>' +
       Object.keys(L).map(function(k){ return suggRow(L[k], solveTarget(pools[k] || [], target)); }).join('');
   });
@@ -4060,11 +4060,11 @@ async function slConfigs(){
   var nflCfg = nflRaw ? fsFields(nflRaw.fields || {}) : null;
   return {
     prem: prem,
-    nbaTh: Object.assign({ winner: 60, dk: 0, dkprops: 0 }, (nbaCfg && nbaCfg.lockThresholds) || {}),
+    nbaTh: Object.assign({ winner: 60, dk: 0, dkprops: 70 }, (nbaCfg && nbaCfg.lockThresholds) || {}),
     nbaTol: Object.assign({ pts: 4, stat: 3, cnt: 1 }, (nbaCfg && nbaCfg.hitTol) || {}),
-    iceTh: Object.assign({ winner: 58, lines: 0, props: 40, dk: 0 }, (iceCfg && iceCfg.lockThresholds) || {}),
+    iceTh: Object.assign({ winner: 58, lines: 0, props: 40, dk: 0, dkou: 70 }, (iceCfg && iceCfg.lockThresholds) || {}),
     iceTol: Object.assign({ goals: 1, p1: 1 }, (iceCfg && iceCfg.hitTol) || {}),
-    nflTh: Object.assign({ winner: 55, anytimeTd: 50, firstTd: 0, yards: 0, lines: 0, dk: 55 }, (nflCfg && nflCfg.lockThresholds) || {}),
+    nflTh: Object.assign({ winner: 55, anytimeTd: 50, firstTd: 0, yards: 0, lines: 0, dk: 55, dkou: 70 }, (nflCfg && nflCfg.lockThresholds) || {}),
     nflTol: Object.assign({ pts: 3, yds: 10 }, (nflCfg && nflCfg.hitTol) || {}),
     nascarTh: Object.assign({ winner: 0, top5: 45, top10: 58, top15: 68, h2h: 60 }, (nascarCfg && nascarCfg.lockThresholds) || {})
   };

@@ -466,7 +466,7 @@ const CAT_META = {
 /** Bet types: every category except the retired ±T projection checks. */
 function betCats(){ return Object.keys(CAT_META).filter(function(k){ return !CAT_META[k].hide; }); }
 const TOL_KEY_BY_CAT = { total: 'pts', teamPts: 'pts', playerPts: 'stat', playerReb: 'stat', playerAst: 'stat', playerThr: 'cnt', playerStl: 'cnt', playerBlk: 'cnt' };
-const LOCK_DEFAULTS = { winner: 60, lines: 0, props: 0, dk: 0, dkprops: 0 };
+const LOCK_DEFAULTS = { winner: 60, lines: 0, props: 0, dk: 0, dkprops: 70 };  // dkprops: a coin-flip lean is not a lock
 const TOL_DEFAULTS = { pts: 4, stat: 3, cnt: 1 };
 // Count stats (threes / steals / blocks) grade at the tighter ±cnt tolerance —
 // ±3 on a 1.2-block projection would be false accuracy.
