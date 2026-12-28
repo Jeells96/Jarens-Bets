@@ -9,6 +9,7 @@
    All results render only inside the Board's PIN-gated Model Lab tab. */
 
 const { chromium } = require('playwright');
+const { relayEspn } = require('./espn_relay');
 
 const BASE = 'https://jeells96.github.io/Jarens-Bets/';
 const APPS = [
@@ -28,6 +29,7 @@ const APPS = [
     const t0 = Date.now();
     console.log('\n=== ' + app.name + ' (Model Lab) ===\n    ' + url);
     const context = await browser.newContext();
+    const espn = await relayEspn(context); // ESPN refuses GitHub's servers; Cloudflare relays it
     const page = await context.newPage();
     page.on('console', (msg) => {
       const t = msg.text();
@@ -63,7 +65,8 @@ const APPS = [
       failures++;
       console.log('    FAILED: ' + String(e).slice(0, 300));
     }
-    await context.close();
+    { const e = espn(); if (e.relayed || e.failed) console.log('    ESPN via Cloudflare: ' + e.relayed + ' request(s)' + (e.failed ? ', ' + e.failed + ' failed' : '')); }
+      await context.close();
   }
 
   await browser.close();

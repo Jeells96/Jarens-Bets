@@ -209,6 +209,27 @@ body{
 .gearbtn{ position:relative; margin-left:auto; background:none; border:1px solid var(--hair); color:var(--dim);
   border-radius:8px; padding:5px 9px; font-size:14px; line-height:1; cursor:pointer; }
 .gearbtn:active{ color:var(--bone); background:var(--face); }
+/* ---------- notifications ---------- */
+.bellbtn{ position:relative; background:none; border:1px solid var(--hair); color:var(--dim); border-radius:8px;
+  padding:5px 9px; font-size:14px; line-height:1; cursor:pointer; }
+.bellbtn:active{ color:var(--bone); background:var(--face); }
+.belldot{ position:absolute; top:-4px; right:-4px; width:9px; height:9px; border-radius:50%; display:none;
+  box-shadow:0 0 0 2px var(--board); }
+.bellbtn.on .belldot{ display:block; background:#7fd99a; }
+.bellbtn.off .belldot{ display:block; background:var(--bulb); }
+#notifovl .nrow{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0;
+  border-top:1px solid var(--hair2); }
+#notifovl .nrow:first-of-type{ border-top:0; }
+#notifovl .nlbl{ font-size:14px; font-weight:700; }
+#notifovl .nsub{ font-size:12px; color:var(--dim2); line-height:1.4; margin-top:2px; }
+#notifovl .nstat{ border-radius:10px; padding:10px 12px; font-size:13px; line-height:1.45; margin:0 0 12px;
+  background:var(--face); border:1px solid var(--hair); }
+#notifovl .nstat.ok{ border-color:#2e5c3c; background:#13261a; color:#bfeccb; }
+#notifovl .nstat.warn{ border-color:rgba(245,182,66,.45); background:rgba(245,182,66,.08); color:var(--bone); }
+#notifovl .napps{ display:flex; flex-wrap:wrap; gap:6px 12px; margin:6px 0 2px; }
+#notifovl .napps label{ font-size:12.5px; color:var(--dim2); display:flex; gap:5px; align-items:center; }
+#notifovl .alt{ width:100%; border:1px solid var(--hair); border-radius:9px; padding:11px; font-weight:700;
+  font-size:13.5px; background:none; color:var(--bone); cursor:pointer; margin-top:8px; }
 /* ---------- zoom ----------
    iOS refuses the pinch gesture inside a Home-Screen app, so the Board carries
    its own zoom. It scales the whole page (cards, an embedded app, settings) and
@@ -308,6 +329,7 @@ body{
       <span id="greet">Members only</span><span style="color:var(--hair)">/</span>
       <span class="live"><span class="bulb"></span>Live</span>
       <button class="zoombtn" id="zoombtn" aria-label="Text size" title="Text size" style="margin-left:auto">Aa</button>
+      <button class="bellbtn" id="bellbtn" aria-label="Notifications" title="Notifications">&#128276;<span class="belldot" id="belldot"></span></button>
       <button class="gearbtn" id="gearbtn" aria-label="Settings" style="margin-left:0">&#9881;</button>
     </div>
     <!-- Rename this wordmark to whatever you want the hub called. -->
@@ -397,7 +419,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-08-05a';
+var BOARD_BUILD = '2026-12-28a';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -1395,7 +1417,7 @@ async function claimName(name, asRequest){
   var hit = null;
   for (var i = 0; i < arr.length; i++){ if (nrm(arr[i].n) === nrm(name)){ hit = arr[i]; break; } }
   if (hit && hit.d && me && hit.d !== me) return { state: 'taken', entry: hit };
-  var firstEver = !hit;
+  var firstEver = !hit, brandNew = !hit;
   if (hit){
     if (!hit.d && me) hit.d = me;                 // an older sign-up, claimed now
     if (asRequest){ hit.req = true; hit.rt = Date.now(); if (!hit.fs) hit.fs = hit.t || Date.now(); }
@@ -1404,6 +1426,15 @@ async function claimName(name, asRequest){
     hit = { n: name, t: Date.now(), fs: Date.now(), d: me || null, tn: true };
     if (asRequest){ hit.req = true; hit.rt = Date.now(); }
     arr.unshift(hit);
+  }
+  // Tell the owner (and only the owner) — a new name, or a request for a code.
+  var newName = brandNew;
+  if (newName || asRequest){
+    try {
+      window.jbNotifyQueue && window.jbNotifyQueue({ kind: 'signups', tag: 'signups', url: 'index.html',
+        title: newName ? 'New sign-up' : 'Access code requested',
+        body: newName ? String(name) + ' just joined The Board on the free trial.' : String(name) + ' asked for an access code.' });
+    } catch (e) {}
   }
   arr = arr.slice(0, 200);
   try {
@@ -4158,6 +4189,36 @@ async function slUnitsLane(cfgs, opts){
     : !locks.length ? (maxAge > 0 ? 'This week’s' : 'Today’s') + ' locks aren’t in an 80%+ category.' : '';
   return { name: opts.name, key: opts.key, locks: locks, note: note };
 }
+/* Every app's Super Locks lane — the one definition the view and the
+   notification run both use, so an alert can't say something the view doesn't. */
+function slLanes(cfgs){
+  return Promise.all([
+    slPremiumLane(cfgs),
+    slUnitsLane(cfgs, { cacheKey: 'nba', coll: 'nba_accuracy', todayDoc: 'nba/today', name: 'The Key', key: 'nba',
+      rates: function(u){ return nbaRates(u, cfgs.nbaTh, cfgs.nbaTol); },
+      qualifies: function(u){ var TH = { winner:'winner', total:'lines', teamPts:'lines', playerPts:'props', playerReb:'props', playerAst:'props', playerThr:'props', playerStl:'props', playerBlk:'props', dkML:'dk', dkTotal:'dk', dkSpread:'dk' }; return TH[u.cat] && u.metric != null && u.metric >= cfgs.nbaTh[TH[u.cat]]; },
+      hitOf: function(u){ var TOLK = { total:'pts', teamPts:'pts', playerPts:'stat', playerReb:'stat', playerAst:'stat', playerThr:'cnt', playerStl:'cnt', playerBlk:'cnt' }; var tk = TOLK[u.cat]; return (tk && u.adelta != null) ? (u.adelta <= cfgs.nbaTol[tk]) : !!u.hit; },
+      labels: { winner: 'Winner', total: 'Game total', teamPts: 'Team points', playerPts: 'Player points', playerReb: 'Rebounds', playerAst: 'Assists', playerThr: 'Threes', playerStl: 'Steals', playerBlk: 'Blocks', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkSpread: 'vs DK spread' },
+      season: 'NBA runs Oct–Jun' }),
+    slUnitsLane(cfgs, { cacheKey: 'ice', coll: 'nhl_accuracy', todayDoc: 'nhl/today', name: 'Icing', key: 'hockey',
+      rates: function(u){ return iceRates(u, cfgs.iceTh, cfgs.iceTol); },
+      qualifies: function(u){ var TH = { winner:'winner', total:'lines', p1:'lines', goal:'props', point:'props', dkML:'dk', dkTotal:'dk', dkPuck:'dk' }; return TH[u.cat] && u.metric != null && u.metric >= cfgs.iceTh[TH[u.cat]]; },
+      hitOf: function(u){ var TOLK = { total:'goals', p1:'p1' }; var tk = TOLK[u.cat]; return (tk && u.adelta != null) ? (u.adelta <= cfgs.iceTol[tk]) : !!u.hit; },
+      labels: { winner: 'Winner', total: 'Game total', p1: '1st period', goal: 'Goal scorer', point: 'Point scorer', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkPuck: 'vs DK puck line' },
+      season: 'NHL runs Oct–Jun' }),
+    slUnitsLane(cfgs, { cacheKey: 'nfl', coll: 'accuracy', todayDoc: 'gridline/todayLocks', name: 'Gridline', key: 'nfl', unitsField: 'units', maxAgeDays: 6,
+      rates: function(u){ return nflRates(u, cfgs.nflTh, cfgs.nflTol); },
+      qualifies: function(){ return false; }, hitOf: function(){ return null; },
+      labels: { winner: 'Winner', total: 'Game total', awayPts: 'Away points', homePts: 'Home points', teamPass: 'Team pass yds', teamRush: 'Team rush yds', playerPass: 'Pass yds', playerRush: 'Rush yds', playerRec: 'Rec yds', playerRecCnt: 'Receptions vs DK', playerPassTd: 'Pass TDs vs DK', anytimeTd: 'Anytime TD', firstTd: 'First TD', dkSpread: 'ATS (DK spread)' },
+      season: 'NFL runs Sep–Feb' }),
+    slUnitsLane(cfgs, { cacheKey: 'nascar', coll: 'nascar_accuracy', todayDoc: 'nascar/today', name: "Pete's Picks", key: 'nascar', maxAgeDays: 6,
+      rates: function(u){ return nascarRates(u, cfgs.nascarTh); },
+      qualifies: function(u){ var TH = { winner:'winner', top5:'top5', top10:'top10', top15:'top15', h2h:'h2h' }; return TH[u.cat] && u.metric != null && u.metric >= cfgs.nascarTh[TH[u.cat]]; },
+      hitOf: function(u){ return !!u.hit; },
+      labels: { winner: 'Race winner', top5: 'Top 5', top10: 'Top 10', top15: 'Top 15', h2h: 'Head-to-head' },
+      season: 'NASCAR runs Feb–Nov' })
+  ]);
+}
 async function refreshSuperLocks(force){
   var el = document.getElementById('superlocks');
   if (!el) return;
@@ -4175,32 +4236,7 @@ async function refreshSuperLocks(force){
   else el.innerHTML = '<div style="padding:20px 0;font-size:13px;color:var(--dim2)">Reading every app’s graded record… takes a few seconds.</div>';
   try {
     var cfgs = await slConfigs();
-    var lanes = await Promise.all([
-      slPremiumLane(cfgs),
-      slUnitsLane(cfgs, { cacheKey: 'nba', coll: 'nba_accuracy', todayDoc: 'nba/today', name: 'The Key', key: 'nba',
-        rates: function(u){ return nbaRates(u, cfgs.nbaTh, cfgs.nbaTol); },
-        qualifies: function(u){ var TH = { winner:'winner', total:'lines', teamPts:'lines', playerPts:'props', playerReb:'props', playerAst:'props', playerThr:'props', playerStl:'props', playerBlk:'props', dkML:'dk', dkTotal:'dk', dkSpread:'dk' }; return TH[u.cat] && u.metric != null && u.metric >= cfgs.nbaTh[TH[u.cat]]; },
-        hitOf: function(u){ var TOLK = { total:'pts', teamPts:'pts', playerPts:'stat', playerReb:'stat', playerAst:'stat', playerThr:'cnt', playerStl:'cnt', playerBlk:'cnt' }; var tk = TOLK[u.cat]; return (tk && u.adelta != null) ? (u.adelta <= cfgs.nbaTol[tk]) : !!u.hit; },
-        labels: { winner: 'Winner', total: 'Game total', teamPts: 'Team points', playerPts: 'Player points', playerReb: 'Rebounds', playerAst: 'Assists', playerThr: 'Threes', playerStl: 'Steals', playerBlk: 'Blocks', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkSpread: 'vs DK spread' },
-        season: 'NBA runs Oct–Jun' }),
-      slUnitsLane(cfgs, { cacheKey: 'ice', coll: 'nhl_accuracy', todayDoc: 'nhl/today', name: 'Icing', key: 'hockey',
-        rates: function(u){ return iceRates(u, cfgs.iceTh, cfgs.iceTol); },
-        qualifies: function(u){ var TH = { winner:'winner', total:'lines', p1:'lines', goal:'props', point:'props', dkML:'dk', dkTotal:'dk', dkPuck:'dk' }; return TH[u.cat] && u.metric != null && u.metric >= cfgs.iceTh[TH[u.cat]]; },
-        hitOf: function(u){ var TOLK = { total:'goals', p1:'p1' }; var tk = TOLK[u.cat]; return (tk && u.adelta != null) ? (u.adelta <= cfgs.iceTol[tk]) : !!u.hit; },
-        labels: { winner: 'Winner', total: 'Game total', p1: '1st period', goal: 'Goal scorer', point: 'Point scorer', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkPuck: 'vs DK puck line' },
-        season: 'NHL runs Oct–Jun' }),
-      slUnitsLane(cfgs, { cacheKey: 'nfl', coll: 'accuracy', todayDoc: 'gridline/todayLocks', name: 'Gridline', key: 'nfl', unitsField: 'units', maxAgeDays: 6,
-        rates: function(u){ return nflRates(u, cfgs.nflTh, cfgs.nflTol); },
-        qualifies: function(){ return false; }, hitOf: function(){ return null; },
-        labels: { winner: 'Winner', total: 'Game total', awayPts: 'Away points', homePts: 'Home points', teamPass: 'Team pass yds', teamRush: 'Team rush yds', playerPass: 'Pass yds', playerRush: 'Rush yds', playerRec: 'Rec yds', playerRecCnt: 'Receptions vs DK', playerPassTd: 'Pass TDs vs DK', anytimeTd: 'Anytime TD', firstTd: 'First TD', dkSpread: 'ATS (DK spread)' },
-        season: 'NFL runs Sep–Feb' }),
-      slUnitsLane(cfgs, { cacheKey: 'nascar', coll: 'nascar_accuracy', todayDoc: 'nascar/today', name: "Pete's Picks", key: 'nascar', maxAgeDays: 6,
-        rates: function(u){ return nascarRates(u, cfgs.nascarTh); },
-        qualifies: function(u){ var TH = { winner:'winner', top5:'top5', top10:'top10', top15:'top15', h2h:'h2h' }; return TH[u.cat] && u.metric != null && u.metric >= cfgs.nascarTh[TH[u.cat]]; },
-        hitOf: function(u){ return !!u.hit; },
-        labels: { winner: 'Race winner', top5: 'Top 5', top10: 'Top 10', top15: 'Top 15', h2h: 'Head-to-head' },
-        season: 'NASCAR runs Feb–Nov' })
-    ]);
+    var lanes = await slLanes(cfgs);
     var total = lanes.reduce(function(s, a){ return s + a.locks.length; }, 0);
     var past = !!SL_DATE, dShown = SL_DATE || slTodayPT();
     var graded = 0, hits = 0;
@@ -4371,6 +4407,15 @@ document.addEventListener('DOMContentLoaded', boot);
   try {
     standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
   } catch (e) {}
+  /* Already on the Home Screen (the only way The Board runs now): installing
+     again means nothing, so the same big button opens Notifications instead. */
+  if (standalone || (window.__homeScreen && window.__homeScreen.standalone)){
+    btn.querySelector('.a2hs-ico').innerHTML = '&#128276;';
+    btn.querySelector('.a2hs-t').textContent = 'Notifications';
+    btn.querySelector('.a2hs-s').textContent = 'Super Locks, DraftKings lines, results \u00b7 choose what you get';
+    btn.addEventListener('click', function(){ if (window.openNotifyPanel) window.openNotifyPanel(); });
+    return;
+  }
   function plat(){
     var u = navigator.userAgent || '';
     var iOS = /iPad|iPhone|iPod/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1);
@@ -4658,6 +4703,365 @@ document.addEventListener('DOMContentLoaded', boot);
   }
   window.__storm = { strike: strike, boom: boom, reduced: REDUCE,
     state: function(){ return { puffs: puffs.length, embers: embers.length, bolts: bolts.length, sparks: sparks.length, glows: glows.length, running: running }; } };
+})();
+</script>
+<script>
+/* ═══ NOTIFICATIONS ══════════════════════════════════════════════════════════
+   Push alerts for The Board, sent by the same Cloudflare worker as Fantasy
+   Contests. Everything is kept in app_settings (the only collection this
+   project accepts new data in):
+     push_subs     subs.{member}.{device}  → where this person's phones can be reached
+     notify_prefs  prefs.{member}          → what they want: superlocks, lines,
+                                             results, signups (owner only), apps, asked
+     push_outbox   pending.{id}            → messages waiting to go out
+   The worker decides who gets what from those plus each person's app access,
+   so turning an alert off here is honoured on the sending side, not just hidden.
+   iPhones deliver these only to a Home Screen app, and only after the person
+   taps "Allow" — which is why the ask is a button, never automatic. */
+(function(){
+  var VAPID = 'BECeWIvWIQbyoo3WTaPFDrnHA1TnLc6wenFwiSdUNmbn5KvbLvMkTeLt0WuY6YGied1-zhvvrv35edrNgteIzY0';
+  var SENDER = 'https://jarens-push.jarens-contests.workers.dev';
+  var DOCS = FS + ADMIN.p + '/databases/(default)/documents/app_settings/';
+  var KINDS = [
+    { k: 'superlocks', t: '\u26a1 New Super Locks', s: 'When new Super Locks are posted for the day.', show: function(){ return superLocksAllowed(); } },
+    { k: 'lines', t: 'DraftKings lines are in', s: 'When the lines your picks are graded against get bought, shortly before the games.', apps: true },
+    { k: 'results', t: 'Results graded', s: 'When a night\u2019s picks are graded, with how they did.', apps: true },
+    { k: 'signups', t: 'New sign-ups', s: 'When someone joins or asks for an access code. Only you see this.', show: function(){ return isOwnerAccount(); } }
+  ];
+  var NOTIFY_APPS = [['mlb','Diamond IQ'],['nfl','Gridline'],['nba','The Key'],['hockey','Icing'],['nascar','Pete\u2019s Picks']];
+
+  function enc(v){
+    if (v === null || v === undefined) return { nullValue: null };
+    if (typeof v === 'boolean') return { booleanValue: v };
+    if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+    if (Array.isArray(v)) return { arrayValue: { values: v.map(enc) } };
+    if (typeof v === 'object'){ var f = {}; Object.keys(v).forEach(function(k){ if (v[k] !== undefined) f[k] = enc(v[k]); }); return { mapValue: { fields: f } }; }
+    return { stringValue: String(v) };
+  }
+  function q(seg){ return /^[A-Za-z_][A-Za-z_0-9]*$/.test(seg) ? seg : '`' + String(seg).replace(/[`\\]/g, function(c){ return '\\' + c; }) + '`'; }
+  /* Write (or delete, with value undefined) one nested field, leaving the rest of the doc alone. */
+  async function setPath(doc, path, value){
+    var root = {}, cur = root;
+    for (var i = 0; i < path.length - 1; i++){ cur[path[i]] = {}; cur = cur[path[i]]; }
+    if (value !== undefined) cur[path[path.length - 1]] = value;
+    var body = value === undefined && path.length === 1 ? {} : enc(root).mapValue;
+    var r = await fetch(DOCS + doc + '?key=' + ADMIN.k + '&updateMask.fieldPaths=' + encodeURIComponent(path.map(q).join('.')), {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error('save failed (' + r.status + ')');
+  }
+  async function readMap(doc, field){
+    var raw = await fsGetRaw(ADMIN, 'app_settings/' + doc);
+    var all = raw && raw.fields ? fsFields(raw.fields) : {};
+    return (all && all[field]) || {};
+  }
+
+  function memberName(){ var m = savedMember(); return m && m.name ? String(m.name) : ''; }
+  function memberKey(name){ return String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); }
+  function myKey(){ return memberKey(memberName()); }
+  function supported(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+  function installed(){ return !!(window.__homeScreen && window.__homeScreen.standalone); }
+  function permission(){ try { return Notification.permission; } catch (e){ return 'default'; } }
+  function b64u(s){
+    var pad = '='.repeat((4 - s.length % 4) % 4), b = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    var out = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) out[i] = b.charCodeAt(i); return out;
+  }
+
+  var reg = null;
+  function swReady(){
+    if (!supported()) return Promise.resolve(null);
+    if (!reg) reg = navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function(){ return navigator.serviceWorker.ready; }).catch(function(){ return null; });
+    return reg;
+  }
+  async function currentSub(){ var r = await swReady(); if (!r) return null; try { return await r.pushManager.getSubscription(); } catch (e){ return null; } }
+
+  /* Is this device reachable, by our records as well as the phone's? */
+  async function stateHere(){
+    if (!supported()) return 'unsupported';
+    if (!installed()) return 'install';
+    var p = permission();
+    if (p === 'denied') return 'blocked';
+    var sub = p === 'granted' ? await currentSub() : null;
+    return sub ? 'on' : 'off';
+  }
+  function defaults(){
+    var d = { lines: true, results: true };
+    if (superLocksAllowed()) d.superlocks = true;
+    if (isOwnerAccount()) d.signups = true;
+    return d;
+  }
+  async function saveSub(sub){
+    var key = myKey(); if (!key) throw new Error('Sign in first.');
+    var j = sub.toJSON();
+    await setPath('push_subs', ['subs', key, myDeviceId()], { endpoint: j.endpoint, keys: { p256dh: j.keys.p256dh, auth: j.keys.auth }, deviceId: myDeviceId(), label: devLabel(), at: new Date().toISOString() });
+  }
+
+  /* Turn on — must run from a tap: iPhones only ask for permission then. */
+  async function enable(){
+    var key = myKey(); if (!key) throw new Error('Sign in first.');
+    var p = await Notification.requestPermission();
+    if (p !== 'granted') { await markAsked(); throw new Error(p === 'denied' ? 'blocked' : 'not allowed'); }
+    var r = await swReady(); if (!r) throw new Error('This phone could not start notifications.');
+    var sub = await r.pushManager.getSubscription();
+    if (!sub) sub = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID) });
+    await saveSub(sub);
+    var prefs = await readMap('notify_prefs', 'prefs');
+    var mine = prefs[key] || {};
+    var fresh = !('lines' in mine) && !('results' in mine) && !('superlocks' in mine);
+    var next = Object.assign({}, fresh ? defaults() : {}, mine, { asked: Date.now(), on: true });
+    await setPath('notify_prefs', ['prefs', key], next);
+    paintBell('on');
+    return next;
+  }
+  async function disable(){
+    var key = myKey();
+    var sub = await currentSub();
+    if (sub) { try { await sub.unsubscribe(); } catch (e) {} }
+    if (key) await setPath('push_subs', ['subs', key, myDeviceId()], undefined);
+    paintBell('off');
+  }
+  async function markAsked(){
+    var key = myKey(); if (!key) return;
+    try { await setPath('notify_prefs', ['prefs', key, 'asked'], Date.now()); } catch (e) {}
+  }
+
+  /* Queue a message for the worker and nudge it to send now. */
+  function ping(){ try { fetch(SENDER + '/jb/flush', { method: 'POST', keepalive: true, mode: 'cors' }).catch(function(){}); } catch (e) {} }
+  async function queue(item){
+    var id = (item.kind || 'm') + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    await setPath('push_outbox', ['pending', id], Object.assign({ createdAt: new Date().toISOString() }, item));
+    ping();
+  }
+  window.jbNotifyQueue = function(item){ return queue(item).catch(function(){}); };
+
+  /* ── the bell ── */
+  function paintBell(state){
+    var b = document.getElementById('bellbtn'); if (!b) return;
+    b.classList.toggle('on', state === 'on');
+    b.classList.toggle('off', state !== 'on' && state !== 'unsupported');
+    b.title = state === 'on' ? 'Notifications are on' : 'Notifications are off \u2014 tap to turn on';
+  }
+  async function refreshBell(){ try { paintBell(await stateHere()); } catch (e) {} }
+
+  var STATUS = {
+    on: ['ok', 'On for this device. You can choose exactly what you get below.'],
+    off: ['warn', 'Off on this device. Turn them on to get alerts even when The Board is closed.'],
+    blocked: ['warn', 'Blocked on this phone. To allow them: Settings \u203a Notifications \u203a The Board \u203a Allow Notifications (on Android: long-press the icon \u203a App info \u203a Notifications). Then come back here.'],
+    install: ['warn', 'Notifications only work in the app saved to your Home Screen. Open The Board from its Home Screen icon.'],
+    unsupported: ['warn', 'This browser can\u2019t receive notifications. On an iPhone, update iOS and open The Board from its Home Screen icon.']
+  };
+
+  async function openPanel(){
+    var old = document.getElementById('notifovl'); if (old) old.remove();
+    var ovl = document.createElement('div');
+    ovl.className = 'ovl'; ovl.id = 'notifovl'; ovl.style.alignItems = 'flex-start'; ovl.style.overflowY = 'auto';
+    ovl.innerHTML = '<div class="box" style="margin:24px 0;max-width:420px"><h3>Notifications</h3><p class="sub">Checking this device\u2026</p></div>';
+    document.body.appendChild(ovl);
+    lockPage('notify');
+    var close = function(){ ovl.remove(); unlockPage('notify'); refreshBell(); };
+    ovl.addEventListener('click', function(e){ if (e.target === ovl) close(); });
+    var key = myKey();
+    var st = await stateHere();
+    var prefs = key ? await readMap('notify_prefs', 'prefs') : {};
+    var mine = Object.assign({}, defaults(), prefs[key] || {});
+    var apps = mine.apps || {};
+    var held = NOTIFY_APPS.filter(function(a){ return appGranted(a[0]); }); // Diamond IQ alerts are Premium's, so only Premium holders
+    var badge = 'setAppBadge' in navigator;
+    var stat = STATUS[st] || STATUS.off;
+    var h = '<div class="box" style="margin:24px 0;max-width:420px"><h3>&#128276; Notifications</h3>' +
+      '<div class="nstat ' + stat[0] + '" id="n-stat">' + esc(stat[1]) + '</div>' +
+      (st === 'on' ? '' : (st === 'off' || st === 'blocked') ? '<button class="go" id="n-on">Turn on notifications</button>' : '') +
+      '<div style="margin-top:14px">' +
+      KINDS.filter(function(k){ return !k.show || k.show(); }).map(function(k){
+        return '<div class="nrow"><div><div class="nlbl">' + esc(k.t) + '</div><div class="nsub">' + esc(k.s) + '</div></div>' +
+          '<label class="tog"><input type="checkbox" class="n-kind" data-k="' + k.k + '"' + (mine[k.k] ? ' checked' : '') + '><span></span></label></div>';
+      }).join('') +
+      '</div>' +
+      (held.length ? '<div class="nrow" style="display:block"><div class="nlbl">For these apps</div><div class="nsub">Lines and results are sent only for the apps ticked here.</div>' +
+        '<div class="napps">' + held.map(function(a){
+          return '<label><input type="checkbox" class="n-app" data-a="' + a[0] + '"' + (apps[a[0]] === false ? '' : ' checked') + '>' + esc(a[1]) + '</label>';
+        }).join('') + '</div></div>' : '') +
+      '<div class="nrow"><div><div class="nlbl">App icon badge</div><div class="nsub">' +
+        (badge ? 'On \u2014 the Home Screen icon shows how many alerts are waiting, and clears when you open The Board.' : 'This phone doesn\u2019t show badges on web app icons.') +
+      '</div></div><div style="font-size:12px;font-weight:800;color:' + (badge ? '#7fd99a' : 'var(--dim2)') + '">' + (badge ? 'ON' : 'N/A') + '</div></div>' +
+      '<div class="savemsg" id="n-msg"></div>' +
+      (st === 'on' ? '<button class="alt" id="n-test">Send me a test</button><button class="alt" id="n-off" style="color:var(--dim)">Turn off on this device</button>' : '') +
+      '<button class="close" id="n-close">Done</button></div>';
+    ovl.innerHTML = h;
+    var msg = function(t, bad){ var m = document.getElementById('n-msg'); if (m){ m.textContent = t; m.style.color = bad ? '#ff7a7a' : '#7fd99a'; } };
+    document.getElementById('n-close').addEventListener('click', close);
+    var on = document.getElementById('n-on');
+    if (on) on.addEventListener('click', async function(){
+      on.disabled = true; on.textContent = 'Turning on\u2026';
+      try { await enable(); openPanel(); }
+      catch (e){ on.disabled = false; on.textContent = 'Turn on notifications';
+        msg(String(e.message) === 'blocked' ? 'Your phone blocked them \u2014 see the steps above.' : 'Not turned on: ' + e.message, true);
+        if (String(e.message) === 'blocked'){ var s2 = document.getElementById('n-stat'); if (s2){ s2.className = 'nstat warn'; s2.textContent = STATUS.blocked[1]; } } }
+    });
+    var off = document.getElementById('n-off');
+    if (off) off.addEventListener('click', async function(){ off.disabled = true; try { await disable(); openPanel(); } catch (e){ off.disabled = false; msg(e.message, true); } });
+    var test = document.getElementById('n-test');
+    if (test) test.addEventListener('click', async function(){
+      test.disabled = true;
+      try { await queue({ kind: 'test', to: [key], title: 'Test from The Board', body: 'Notifications are working on this device.', url: 'index.html', tag: 'test' });
+        msg('Sent \u2014 it should arrive in a few seconds.'); }
+      catch (e){ msg('Could not send: ' + e.message, true); }
+      setTimeout(function(){ test.disabled = false; }, 4000);
+    });
+    ovl.querySelectorAll('.n-kind').forEach(function(cb){
+      cb.addEventListener('change', async function(){
+        if (!key) return msg('Sign in first.', true);
+        try { await setPath('notify_prefs', ['prefs', key, cb.getAttribute('data-k')], cb.checked); msg('Saved.'); }
+        catch (e){ cb.checked = !cb.checked; msg('Not saved: ' + e.message, true); }
+      });
+    });
+    ovl.querySelectorAll('.n-app').forEach(function(cb){
+      cb.addEventListener('change', async function(){
+        if (!key) return msg('Sign in first.', true);
+        try { await setPath('notify_prefs', ['prefs', key, 'apps', cb.getAttribute('data-a')], cb.checked); msg('Saved.'); }
+        catch (e){ cb.checked = !cb.checked; msg('Not saved: ' + e.message, true); }
+      });
+    });
+  }
+  window.openNotifyPanel = openPanel;
+
+  /* ── the first-login ask: once per account, never on top of another screen ── */
+  var asking = false;
+  async function maybeAsk(){
+    if (asking || !installed() || !supported()) return;
+    var key = myKey(); if (!key) return;
+    asking = true;
+    try {
+      var prefs = await readMap('notify_prefs', 'prefs');
+      if (prefs[key] && prefs[key].asked) return;
+      if (permission() === 'granted' && await currentSub()){ try { await saveSub(await currentSub()); } catch (e) {} await markAsked(); return; }
+      for (var i = 0; i < 120 && document.querySelector('.ovl:not(.hidden)'); i++) await new Promise(function(r){ setTimeout(r, 1000); });
+      if (document.querySelector('.ovl:not(.hidden)')) return; // still busy — ask next time
+      var ovl = document.createElement('div');
+      ovl.className = 'ovl'; ovl.id = 'notifask';
+      var list = KINDS.filter(function(k){ return !k.show || k.show(); }).map(function(k){ return '<li style="margin:4px 0">' + esc(k.t) + '</li>'; }).join('');
+      ovl.innerHTML = '<div class="box" style="max-width:380px"><div style="font-size:30px;text-align:center">&#128276;</div>' +
+        '<h3 style="text-align:center">Turn on notifications?</h3>' +
+        '<p class="sub" style="text-align:center">Get an alert the moment something changes \u2014 even with The Board closed:</p>' +
+        '<ul style="margin:0 0 12px;padding-left:20px;font-size:13.5px;line-height:1.4">' + list + '</ul>' +
+        '<p class="sub" style="font-size:12px">You pick exactly which ones anytime from the &#128276; bell at the top. The icon shows a badge for alerts you haven\u2019t seen.</p>' +
+        '<div class="err" id="na-err"></div>' +
+        '<button class="go" id="na-on">Turn on</button><button class="close" id="na-no">Not now</button></div>';
+      document.body.appendChild(ovl);
+      lockPage('notifask');
+      var done = function(){ ovl.remove(); unlockPage('notifask'); refreshBell(); };
+      document.getElementById('na-no').addEventListener('click', function(){ markAsked(); done(); });
+      document.getElementById('na-on').addEventListener('click', async function(){
+        var btn = this; btn.disabled = true; btn.textContent = 'Turning on\u2026';
+        try { await enable(); done(); }
+        catch (e){
+          if (String(e.message) === 'blocked' || String(e.message) === 'not allowed'){ done(); openPanel(); return; }
+          btn.disabled = false; btn.textContent = 'Turn on'; document.getElementById('na-err').textContent = e.message;
+        }
+      });
+    } catch (e) {} finally { asking = false; }
+  }
+
+  /* Seen: opening The Board clears the icon badge and the alerts it counted. */
+  function seen(){
+    try { if (navigator.clearAppBadge) navigator.clearAppBadge().catch(function(){}); } catch (e) {}
+    swReady().then(function(r){ if (r && r.active) r.active.postMessage({ type: 'seen' }); });
+  }
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden){ seen(); refreshBell(); } });
+
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function(e){
+    var d = e.data || {};
+    if (d.type === 'open' && d.url){
+      try { var u = new URL(d.url); if (u.hash === '#superlocks' && typeof showView === 'function') showView('super'); } catch (er) {}
+    }
+  });
+
+  /* ── ?cron=notify — run by GitHub after each grading and picks run ──
+     New Super Locks and newly graded days become alerts. Super Locks come from
+     the very lanes the Super Locks view draws (slLanes), so an alert can never
+     announce a lock the view doesn't show. Each lock is announced once: what has
+     been announced is kept in app_settings/notify_state. */
+  async function runNotifyCron(){
+    var say = function(m){ window.__cronStatus = 'notify: ' + m; try { console.log('[notify] ' + m); } catch (e) {} };
+    try {
+      say('reading state');
+      var raw = await fsGetRaw(ADMIN, 'app_settings/notify_state');
+      var st = raw && raw.fields ? fsFields(raw.fields) : {};
+      var seen = {}; try { seen = JSON.parse(st.slSeen || '{}') || {}; } catch (e) {}
+      var res = {}; try { res = JSON.parse(st.results || '{}') || {}; } catch (e) {}
+      var today = slTodayPT(), out = [];
+      var dayMs = function(d){ return Date.parse(d + 'T12:00:00Z'); };
+      Object.keys(seen).forEach(function(k){ if (dayMs(today) - dayMs(seen[k]) > 8 * 86400000) delete seen[k]; });
+
+      say('building Super Locks');
+      SL_DATE = null;
+      var lanes = await slLanes(await slConfigs());
+      var fresh = 0, byApp = [];
+      lanes.forEach(function(a){
+        var n = 0;
+        a.locks.forEach(function(l){
+          var id = a.key + '|' + l.key + '|' + (l.gm || '') + '|' + (l.desc || '');
+          if (!seen[id]){ seen[id] = today; n++; }
+        });
+        if (n){ fresh += n; byApp.push(a.name + ' ' + n); }
+      });
+      if (fresh){
+        await queue({ kind: 'superlocks', tag: 'superlocks', url: 'index.html#superlocks',
+          title: '\u26a1 ' + fresh + ' new Super Lock' + (fresh > 1 ? 's' : ''),
+          body: byApp.join(' \u00b7 ') + ' \u2014 from bet types graded ' + SL_MIN_PCT + '%+ all-time.' });
+        out.push(fresh + ' new Super Lock(s)');
+      }
+
+      /* Results: a day newly graded in the last three days. No counts are
+         claimed — just that it's graded — so the alert can't misstate a record. */
+      say('checking graded days');
+      var back = [0, 1, 2].map(function(n){ return new Date(dayMs(today) - n * 86400000).toISOString().slice(0, 10); });
+      var APPS = [
+        { key: 'nba', name: 'The Key', cfg: NFLP, coll: 'nba_accuracy' },
+        { key: 'hockey', name: 'Icing', cfg: NFLP, coll: 'nhl_accuracy' },
+        { key: 'nascar', name: 'Pete\u2019s Picks', cfg: NFLP, coll: 'nascar_accuracy' },
+        { key: 'mlb', name: 'Diamond IQ', cfg: ADMIN, coll: 'fable_hits' }
+      ];
+      for (var i = 0; i < APPS.length; i++){
+        var A = APPS[i];
+        for (var j = 0; j < back.length; j++){
+          var d = back[j], doc = await fsGetRaw(A.cfg, A.coll + '/' + d);
+          var f = doc && doc.fields;
+          var graded = !!f && (A.key === 'mlb' ? !!(f.graded && f.graded.booleanValue) : !!(f.data && f.data.stringValue && f.data.stringValue.length > 2));
+          if (!graded) continue;
+          if (res[A.key] && res[A.key] >= d) break;       // this day (or a later one) was announced
+          res[A.key] = d;
+          await queue({ kind: 'results', app: A.key, tag: 'results-' + A.key, url: 'index.html',
+            title: A.name + ' \u00b7 results are in',
+            body: 'Picks for ' + new Date(dayMs(d)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }) + ' are graded. Tap to see how they did.' });
+          out.push(A.name + ' ' + d + ' graded');
+          break;
+        }
+      }
+      await fetch(DOCS + 'notify_state?key=' + ADMIN.k + '&updateMask.fieldPaths=slSeen&updateMask.fieldPaths=results&updateMask.fieldPaths=t', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: { slSeen: { stringValue: JSON.stringify(seen) }, results: { stringValue: JSON.stringify(res) }, t: { stringValue: new Date().toISOString() } } }) });
+      say('done \u2014 ' + (out.length ? out.join('; ') : 'nothing new'));
+    } catch (e){ say('ERROR \u2014 ' + (e && e.message || e)); }
+    window.__cronDone = true;
+  }
+  if (new URLSearchParams(location.search).get('cron') === 'notify') document.addEventListener('DOMContentLoaded', function(){ setTimeout(runNotifyCron, 0); });
+
+  /* Every way into The Board ends in markLockedCards(); the ask follows it. */
+  var _mark = window.markLockedCards;
+  if (typeof _mark === 'function'){
+    window.markLockedCards = function(){
+      var out = _mark.apply(this, arguments);
+      setTimeout(function(){ refreshBell(); maybeAsk(); }, 1500);
+      return out;
+    };
+  }
+  document.addEventListener('DOMContentLoaded', function(){
+    var b = document.getElementById('bellbtn');
+    if (b) b.addEventListener('click', openPanel);
+    if (window.__homeScreen && window.__homeScreen.allowed && installed()){ swReady(); seen(); }
+    refreshBell();
+    try { if (location.hash === '#superlocks' && typeof showView === 'function') setTimeout(function(){ showView('super'); }, 800); } catch (e) {}
+  });
 })();
 </script>
 </body>

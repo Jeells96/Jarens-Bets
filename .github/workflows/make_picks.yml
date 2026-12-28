@@ -30,3 +30,6 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Make picks (Premium + Free)
         run: node make_picks.js
+      - name: Notifications (new Super Locks, graded days)
+        if: always()
+        run: node grade_cron.js notify

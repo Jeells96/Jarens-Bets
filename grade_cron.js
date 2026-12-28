@@ -9,6 +9,7 @@
    re-grading recomputes identical results — so any cadence is safe. */
 
 const { chromium } = require('playwright');
+const { relayEspn } = require('./espn_relay');
 
 const BASE = 'https://jeells96.github.io/Jarens-Bets/';
 const ALL = {
@@ -19,20 +20,24 @@ const ALL = {
   nfl:     { name: 'Gridline (NFL)',       file: 'nfl.html',           timeoutMin: 20 },
   hockey:  { name: 'Icing (NHL)',        file: 'hockey.html',        timeoutMin: 45 },
   nascar:  { name: "Pete's Picks (NASCAR)", file: 'nascar.html',      timeoutMin: 15 },
+  notify:  { name: 'The Board (notifications)', file: 'index.html', cron: 'notify', timeoutMin: 6 },
 };
 const key = (process.argv[2] || process.env.APP || '').toLowerCase();
 if (key && !ALL[key]) { console.log('Unknown app "' + key + '" — use one of: ' + Object.keys(ALL).join(', ')); process.exit(1); }
-const APPS = key ? [ALL[key]] : Object.values(ALL); // one app, or all when no key
+// After any grading run, the Board turns what changed into notifications
+// (new Super Locks, newly graded days). It runs last, on the fresh grades.
+const APPS = key ? (key === 'notify' ? [ALL.notify] : [ALL[key], ALL.notify]) : Object.values(ALL);
 
 (async () => {
   const browser = await chromium.launch();
   let failures = 0;
 
   for (const app of APPS) {
-    const url = BASE + app.file + '?cron=1';
+    const url = BASE + app.file + '?cron=' + (app.cron || '1');
     const t0 = Date.now();
     console.log('\n=== ' + app.name + ' ===\n    ' + url);
     const context = await browser.newContext();
+    const espn = await relayEspn(context); // ESPN refuses GitHub's servers; Cloudflare relays it
     const page = await context.newPage();
     page.on('console', (msg) => {
       const t = msg.text();
@@ -68,6 +73,7 @@ const APPS = key ? [ALL[key]] : Object.values(ALL); // one app, or all when no k
       failures++;
       console.log('    FAILED to load: ' + e.message);
     } finally {
+      { const e = espn(); if (e.relayed || e.failed) console.log('    ESPN via Cloudflare: ' + e.relayed + ' request(s)' + (e.failed ? ', ' + e.failed + ' failed' : '')); }
       await context.close();
     }
   }
