@@ -2,22 +2,31 @@
  * Jaren's Bets service worker. It exists so notifications can arrive and so
  * the Home Screen icon can carry a badge.
  *
- * It deliberately caches nothing: picks, lines and grades change all day, and
- * a stale page would show numbers that are no longer true.
+ * It deliberately caches no pages: picks, lines and grades change all day,
+ * and a stale page would show numbers that are no longer true. The one thing
+ * it keeps is a single number — how many alerts are unread — so the icon
+ * badge can count up while The Board is closed.
  */
 
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (event) { event.waitUntil(self.clients.claim()); });
 
-/* The badge is the number of notifications still waiting, counted fresh each
-   time, so it can never drift from what is actually on the phone. */
-async function paintBadge() {
+/* The badge counts alerts not yet opened or cleared in the bell's log. The
+   page owns that number (it knows what has been read) and sends it here; a
+   new push adds one until the page counts again. Tapping or swiping away a
+   notification does not clear it — only opening the alert or clearing it in
+   the log does. */
+var STATE = 'jb-state';
+function unreadReq() { return new Request(self.registration.scope + '__unread'); }
+async function getUnread() {
+  try { var c = await caches.open(STATE); var r = await c.match(unreadReq()); return r ? (parseInt(await r.text(), 10) || 0) : 0; }
+  catch (e) { return 0; }
+}
+async function setUnread(n) {
+  try { var c = await caches.open(STATE); await c.put(unreadReq(), new Response(String(n))); } catch (e) {}
   if (!self.navigator || !('setAppBadge' in self.navigator)) return;
-  try {
-    var waiting = await self.registration.getNotifications();
-    if (waiting.length) await self.navigator.setAppBadge(waiting.length);
-    else await self.navigator.clearAppBadge();
-  } catch (e) { /* a badge is a nicety; never lose the notification over one */ }
+  try { if (n > 0) await self.navigator.setAppBadge(n); else await self.navigator.clearAppBadge(); }
+  catch (e) { /* a badge is a nicety; never lose the notification over one */ }
 }
 
 self.addEventListener('push', function (event) {
@@ -35,13 +44,7 @@ self.addEventListener('push', function (event) {
   };
   event.waitUntil((async function () {
     await self.registration.showNotification(title, options);
-    // At least 1: some phones report no waiting list even with one showing.
-    if (self.navigator && 'setAppBadge' in self.navigator) {
-      try {
-        var waiting = await self.registration.getNotifications();
-        await self.navigator.setAppBadge(Math.max(1, waiting.length));
-      } catch (e) {}
-    }
+    await setUnread((await getUnread()) + 1);
     var wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     wins.forEach(function (c) { c.postMessage({ type: 'push', payload: p }); });
   })());
@@ -51,7 +54,6 @@ self.addEventListener('notificationclick', function (event) {
   event.notification.close();
   var target = (event.notification.data && event.notification.data.url) || './index.html';
   event.waitUntil((async function () {
-    await paintBadge();
     var url = new URL(target, self.registration.scope).href;
     var wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (var i = 0; i < wins.length; i++) {
@@ -65,16 +67,8 @@ self.addEventListener('notificationclick', function (event) {
   })());
 });
 
-self.addEventListener('notificationclose', function (event) { event.waitUntil(paintBadge()); });
-
-/* The app asks for this when it comes to the front: it has been seen. */
+/* The page sends the true unread count whenever it changes. */
 self.addEventListener('message', function (event) {
-  if (!event.data || event.data.type !== 'seen') return;
-  event.waitUntil((async function () {
-    try {
-      var waiting = await self.registration.getNotifications();
-      waiting.forEach(function (n) { n.close(); });
-    } catch (e) {}
-    await paintBadge();
-  })());
+  var d = event.data || {};
+  if (d.type === 'unread') event.waitUntil(setUnread(Math.max(0, parseInt(d.n, 10) || 0)));
 });

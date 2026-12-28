@@ -217,6 +217,19 @@ body{
   box-shadow:0 0 0 2px var(--board); }
 .bellbtn.on .belldot{ display:block; background:#7fd99a; }
 .bellbtn.off .belldot{ display:block; background:var(--bulb); }
+.bellbtn.unread .belldot{ display:block; background:#ff4d4d; width:auto; min-width:16px; height:16px; padding:0 4px; box-sizing:border-box;
+  top:-8px; right:-8px; border-radius:8px; font:800 10px/16px -apple-system,system-ui,sans-serif; color:#fff; text-align:center; }
+#notifovl .lgrow{ display:flex; align-items:flex-start; gap:8px; padding:10px 0; border-top:1px solid var(--hair); cursor:pointer; }
+#notifovl .lgrow:first-child{ border-top:0; }
+#notifovl .lgdot{ flex:0 0 8px; height:8px; margin-top:6px; border-radius:50%; background:transparent; }
+#notifovl .lgrow.new .lgdot{ background:#ff4d4d; }
+#notifovl .lgmain{ flex:1; min-width:0; }
+#notifovl .lgt{ font-size:13px; font-weight:600; color:var(--dim); }
+#notifovl .lgrow.new .lgt{ font-weight:800; color:var(--bone); }
+#notifovl .lgs{ font-size:11.5px; color:var(--dim2); margin-top:2px; white-space:pre-line; }
+#notifovl .lgx{ flex:0 0 auto; background:none; border:0; color:var(--dim2); font-size:15px; padding:0 2px; cursor:pointer; }
+#notifovl .lghead{ display:flex; justify-content:space-between; align-items:baseline; margin:12px 0 2px; }
+#notifovl .lghead button{ background:none; border:0; color:var(--dim); font-size:12px; font-weight:700; cursor:pointer; padding:0; }
 #alertovl .agrp{ margin:14px 0 0; padding:12px 0 0; border-top:1px solid var(--hair); }
 #alertovl .agrp:first-of-type{ border-top:0; padding-top:0; }
 #alertovl .alab{ font-size:14px; font-weight:800; margin:0 0 6px; }
@@ -424,7 +437,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28d';
+var BOARD_BUILD = '2026-12-28e';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -4928,7 +4941,10 @@ document.addEventListener('DOMContentLoaded', boot);
     var held = NOTIFY_APPS.filter(function(a){ return appGranted(a[0]); }); // Diamond IQ alerts are Premium's, so only Premium holders
     var badge = 'setAppBadge' in navigator;
     var stat = STATUS[st] || STATUS.off;
+    var logList = await refreshUnread().catch(function(){ return []; });
     var h = '<div class="box" style="margin:24px 0;max-width:420px"><h3>&#128276; Notifications</h3>' +
+      '<div id="lg-wrap">' + logHtml(logList) + '</div>' +
+      '<div class="nlbl" style="margin:18px 0 8px;padding-top:12px;border-top:1px solid var(--hair)">Settings</div>' +
       '<div class="nstat ' + stat[0] + '" id="n-stat">' + esc(stat[1]) + '</div>' +
       (st === 'on' ? '' : (st === 'off' || st === 'blocked') ? '<button class="go" id="n-on">Turn on notifications</button>' : '') +
       '<div style="margin-top:14px">' +
@@ -4942,7 +4958,7 @@ document.addEventListener('DOMContentLoaded', boot);
           return '<label><input type="checkbox" class="n-app" data-a="' + a[0] + '"' + (apps[a[0]] === false ? '' : ' checked') + '>' + esc(a[1]) + '</label>';
         }).join('') + '</div></div>' : '') +
       '<div class="nrow"><div><div class="nlbl">App icon badge</div><div class="nsub">' +
-        (badge ? 'On \u2014 the Home Screen icon shows how many alerts are waiting, and clears when you open The Board.' : 'This phone doesn\u2019t show badges on web app icons.') +
+        (badge ? 'On \u2014 the Home Screen icon counts alerts you haven\u2019t opened or cleared in the log above.' : 'This phone doesn\u2019t show badges on web app icons.') +
       '</div></div><div style="font-size:12px;font-weight:800;color:' + (badge ? '#7fd99a' : 'var(--dim2)') + '">' + (badge ? 'ON' : 'N/A') + '</div></div>' +
       '<div class="savemsg" id="n-msg"></div>' +
       (st === 'on' ? '<button class="alt" id="n-test">Send me a test</button><button class="alt" id="n-off" style="color:var(--dim)">Turn off on this device</button>' : '') +
@@ -4950,6 +4966,15 @@ document.addEventListener('DOMContentLoaded', boot);
     ovl.innerHTML = h;
     var msg = function(t, bad){ var m = document.getElementById('n-msg'); if (m){ m.textContent = t; m.style.color = bad ? '#ff7a7a' : '#7fd99a'; } };
     document.getElementById('n-close').addEventListener('click', close);
+    var wireLog = function(){
+      var wrap = document.getElementById('lg-wrap'); if (!wrap) return;
+      var redraw = function(){ wrap.innerHTML = logHtml(LOG_CACHE || []); wireLog(); };
+      wrap.querySelectorAll('.lgx').forEach(function(x){ x.onclick = function(ev){ ev.stopPropagation(); markCleared([x.getAttribute('data-x')]); redraw(); }; });
+      var ca = document.getElementById('lg-clear');
+      if (ca) ca.onclick = function(){ markCleared((LOG_CACHE || []).map(function(a){ return a.id; })); redraw(); };
+      wrap.querySelectorAll('.lgrow').forEach(function(r){ r.onclick = function(){ var id = r.getAttribute('data-id'); close(); openAlert(id); }; });
+    };
+    wireLog();
     var on = document.getElementById('n-on');
     if (on) on.addEventListener('click', async function(){
       on.disabled = true; on.textContent = 'Turning on\u2026';
@@ -5022,11 +5047,78 @@ document.addEventListener('DOMContentLoaded', boot);
     } catch (e) {} finally { asking = false; }
   }
 
-  /* Seen: opening The Board clears the icon badge and the alerts it counted. */
-  function seen(){
-    try { if (navigator.clearAppBadge) navigator.clearAppBadge().catch(function(){}); } catch (e) {}
-    swReady().then(function(r){ if (r && r.active) r.active.postMessage({ type: 'seen' }); });
+  /* ── THE LOG BEHIND THE BELL ──
+     The bell lists the alerts in app_settings/notify_log that this person
+     would have been sent. An alert stays unread — counted on the bell and on
+     the Home Screen icon — until it is opened (from the notification or the
+     log) or cleared in the log. Opening The Board alone clears nothing.
+     Read/cleared marks live on this device. */
+  var ALOG_KEY = 'jb_alerts_v1', LOG_CACHE = null, PREFS_CACHE = null;
+  function alogState(){
+    var st = null; try { st = JSON.parse(localStorage.getItem(ALOG_KEY) || 'null'); } catch (e) {}
+    if (!st || typeof st !== 'object'){
+      st = { since: Date.now(), read: {}, cleared: {} };   // alerts from before this device started counting start out read
+      try { localStorage.setItem(ALOG_KEY, JSON.stringify(st)); } catch (e) {}
+    }
+    st.read = st.read || {}; st.cleared = st.cleared || {};
+    return st;
   }
+  function alogSave(st){ try { localStorage.setItem(ALOG_KEY, JSON.stringify(st)); } catch (e) {} }
+  function visibleToMe(a){
+    var k = a.kind;
+    if ((k === 'signups' || k === 'scratches' || k === 'test') && !ownerHere()) return false;
+    if (k === 'superlocks' && !superLocksAllowed()) return false;
+    if (a.app && !appGranted(a.app)) return false;
+    var pf = PREFS_CACHE;
+    if (pf){ if (k && pf[k] === false) return false; if (a.app && pf.apps && pf.apps[a.app] === false) return false; }
+    return true;
+  }
+  async function loadLog(){
+    var items;
+    try { items = await readMap('notify_log', 'items'); } catch (e) { return LOG_CACHE || []; }
+    try { var key = myKey(); if (key){ var pr = await readMap('notify_prefs', 'prefs'); PREFS_CACHE = Object.assign({}, defaults(), pr[key] || {}); } } catch (e) {}
+    var list = [];
+    Object.keys(items || {}).forEach(function(id){ try { var a = JSON.parse(items[id]); if (a && typeof a === 'object'){ a.id = id; list.push(a); } } catch (e) {} });
+    var st = alogState(), have = {};
+    list.forEach(function(a){ have[a.id] = 1; });
+    ['read', 'cleared'].forEach(function(f){ Object.keys(st[f]).forEach(function(id){ if (!have[id]) delete st[f][id]; }); });   // expired from the log
+    alogSave(st);
+    LOG_CACHE = list.filter(visibleToMe).sort(function(x, y){ return (y.t || 0) - (x.t || 0); });
+    return LOG_CACHE;
+  }
+  function unreadOf(list){ var st = alogState(); return (list || []).filter(function(a){ return (a.t || 0) > st.since && !st.read[a.id] && !st.cleared[a.id]; }); }
+  function paintUnread(n){
+    var b = document.getElementById('bellbtn'), d = document.getElementById('belldot');
+    if (b) b.classList.toggle('unread', n > 0);
+    if (d) d.textContent = n > 0 ? (n > 99 ? '99+' : String(n)) : '';
+    try { if ('setAppBadge' in navigator){ if (n > 0) navigator.setAppBadge(n).catch(function(){}); else navigator.clearAppBadge().catch(function(){}); } } catch (e) {}
+    swReady().then(function(r){ if (r && r.active) r.active.postMessage({ type: 'unread', n: n }); });
+  }
+  async function refreshUnread(){ var l = await loadLog(); paintUnread(unreadOf(l).length); return l; }
+  function markRead(id){ var st = alogState(); st.read[id] = 1; alogSave(st); if (LOG_CACHE) paintUnread(unreadOf(LOG_CACHE).length); }
+  function markCleared(ids){ var st = alogState(); ids.forEach(function(id){ st.cleared[id] = 1; }); alogSave(st); if (LOG_CACHE) paintUnread(unreadOf(LOG_CACHE).length); }
+  function ago(t){
+    var m = Math.round((Date.now() - t) / 60000);
+    if (m < 1) return 'just now'; if (m < 60) return m + 'm ago';
+    var h = Math.round(m / 60); if (h < 24) return h + 'h ago';
+    return new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+  function logHtml(list){
+    var st = alogState();
+    var shown = (list || []).filter(function(a){ return !st.cleared[a.id]; }).slice(0, 40);
+    var unread = unreadOf(list).length;
+    var h = '<div class="lghead"><div class="nlbl">Recent alerts' + (unread ? ' \u00b7 <span style="color:#ff7a7a">' + unread + ' new</span>' : '') + '</div>' +
+      (shown.length ? '<button id="lg-clear">Clear all</button>' : '') + '</div>';
+    if (!shown.length) return h + '<div class="nsub" style="padding:6px 0 4px">Nothing here. Alerts you get show up here for 4 days.</div>';
+    return h + '<div id="lg-list">' + shown.map(function(a){
+      var isNew = (a.t || 0) > st.since && !st.read[a.id];
+      var sub = a.groups && a.groups.length ? a.groups.slice(0, 3).map(function(g){ return '\u2022 ' + g.label; }).join('\n') + (a.groups.length > 3 ? '\n+' + (a.groups.length - 3) + ' more' : '') : (a.sub || '');
+      return '<div class="lgrow' + (isNew ? ' new' : '') + '" data-id="' + esc(a.id) + '"><span class="lgdot"></span><div class="lgmain">' +
+        '<div class="lgt">' + esc(a.title || 'Alert') + '</div><div class="lgs">' + esc(ago(a.t || 0)) + (sub ? '\n' + esc(sub) : '') + '</div></div>' +
+        '<button class="lgx" data-x="' + esc(a.id) + '" aria-label="Clear">\u2715</button></div>';
+    }).join('') + '</div>';
+  }
+  function seen(){ refreshUnread().catch(function(){}); }
   document.addEventListener('visibilitychange', function(){ if (!document.hidden){ seen(); refreshBell(); } });
 
   /* ── THE ALERT'S OWN PAGE ──
@@ -5048,6 +5140,7 @@ document.addEventListener('DOMContentLoaded', boot);
     return l.join('\n');
   }
   async function openAlert(id){
+    markRead(id);
     if (typeof currentSite !== 'undefined' && currentSite) closeApp(true);
     var old = document.getElementById('alertovl'); if (old) old.remove();
     var ovl = document.createElement('div');
@@ -5154,6 +5247,7 @@ document.addEventListener('DOMContentLoaded', boot);
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function(e){
     var d = e.data || {};
     if (d.type === 'open' && d.url){ try { route(new URL(d.url).hash); } catch (er) {} }
+    if (d.type === 'push') setTimeout(seen, 1500);
   });
 
   /* ── ?cron=notify — run by GitHub after each grading and picks run ──
@@ -5290,7 +5384,8 @@ document.addEventListener('DOMContentLoaded', boot);
   document.addEventListener('DOMContentLoaded', function(){
     var b = document.getElementById('bellbtn');
     if (b) b.addEventListener('click', openPanel);
-    if (window.__homeScreen && window.__homeScreen.allowed && installed()){ swReady(); seen(); }
+    if (window.__homeScreen && window.__homeScreen.allowed && installed()) swReady();
+    if (myKey()) seen();
     refreshBell();
   });
 })();
