@@ -2583,7 +2583,7 @@ function budgetHtml(b, w, sc){
     (b.lastSkip ? '<div class="hint" style="margin-top:6px;color:#ffb36b">Last refused: ' + esc(String(b.lastSkip)) + '</div>' : '') +
     '<div class="row" style="margin-top:12px"><span class="lbl" style="font-size:12.5px">Worker\u2019s last line run</span><span class="hint">' + esc(ago(w.t)) + '</span></div>' +
     ['nfl', 'nba', 'hockey'].map(function(k){ return row({ nfl: 'Gridline', nba: 'The Key', hockey: 'Icing' }[k], esc(String(out[k] || '\u2014'))); }).join('') +
-    row('GitHub (grading + MLB pulls)', /GH_TOKEN/.test(gh) ? '<span style="color:#ffb36b">not set up \u2014 add a GH_TOKEN secret to the worker</span>' : esc(gh || '\u2014')) +
+    row('GitHub (grading + MLB pulls)', /GH_TOKEN/.test(gh) ? '<span style="color:#ffb36b">not set up \u2014 add a GH-TOKEN secret to the worker</span>' : /refused|FAILED/.test(gh) ? '<span style="color:#ffb36b">' + esc(gh) + '</span>' : esc(gh || '\u2014')) +
     row('Late scratches', esc(String(sc.last || 'not run yet')) + (sc.t ? ' \u00b7 ' + esc(ago(sc.t)) : '')) +
     '</div>';
 }
