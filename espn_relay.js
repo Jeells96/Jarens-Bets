@@ -28,7 +28,9 @@ async function relayEspn(context, log) {
       } catch (e) { directDown = true; }
     }
     try {
-      const r = await fetch(RELAY + encodeURIComponent(req.url()), { signal: AbortSignal.timeout(25_000) });
+      // site.web.api refuses Cloudflare too; site.api serves the same API
+      const via = req.url().replace(/^https:\/\/site\.web\.api\.espn\.com\//i, 'https://site.api.espn.com/');
+      const r = await fetch(RELAY + encodeURIComponent(via), { signal: AbortSignal.timeout(25_000) });
       const body = Buffer.from(await r.arrayBuffer());
       n++; if (!r.ok) bad++;
       await route.fulfill({

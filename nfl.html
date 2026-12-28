@@ -1294,7 +1294,7 @@ const ESPN = {
   scoreboard: (season, week) =>
     `https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=${season}&seasontype=2&week=${week}`,
   summary: (eventId) =>
-    `https://site.web.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${eventId}`,
+    `https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${eventId}`,  // site.web.api refuses the cron relay; same data,
 };
 
 const APP_VERSION = 'V6.0';
