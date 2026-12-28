@@ -217,6 +217,11 @@ body{
   box-shadow:0 0 0 2px var(--board); }
 .bellbtn.on .belldot{ display:block; background:#7fd99a; }
 .bellbtn.off .belldot{ display:block; background:var(--bulb); }
+#alertovl .agrp{ margin:14px 0 0; padding:12px 0 0; border-top:1px solid var(--hair); }
+#alertovl .agrp:first-of-type{ border-top:0; padding-top:0; }
+#alertovl .alab{ font-size:14px; font-weight:800; margin:0 0 6px; }
+#alertovl .arow{ font-size:13.5px; line-height:1.45; padding:6px 0; border-top:1px solid rgba(255,255,255,.05); }
+#alertovl .ago{ display:block; width:100%; margin-top:8px; border:1px solid var(--hair); border-radius:9px; padding:9px; background:transparent; color:var(--bone); font-weight:700; font-size:13px; }
 #notifovl .nrow{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0;
   border-top:1px solid var(--hair2); }
 #notifovl .nrow:first-of-type{ border-top:0; }
@@ -419,7 +424,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-28b';
+var BOARD_BUILD = '2026-12-28c';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -4759,7 +4764,7 @@ document.addEventListener('DOMContentLoaded', boot);
     { k: 'lines', t: 'DraftKings lines are in', s: 'When the lines your picks are graded against get bought, shortly before the games.', apps: true },
     { k: 'results', t: 'Results graded', s: 'When a night\u2019s picks are graded, with how they did.', apps: true },
     { k: 'signups', t: 'New sign-ups', s: 'When someone joins or asks for an access code. Only you see this.', show: function(){ return ownerHere(); } },
-    { k: 'scratches', t: '\u26a0\ufe0f Late scratches', s: 'When a player in today\u2019s picks is ruled out, with the picks that ride on him. Only you see this.', show: function(){ return ownerHere(); } }
+    { k: 'scratches', t: '\u26a0\ufe0f Late scratches', s: 'Only for bets you\u2019ve ticked \u2713 in an app\u2019s My Bets: if ESPN rules a player in one of them out, you hear about it. Only you see this.', show: function(){ return ownerHere(); } }
   ];
   var NOTIFY_APPS = [['mlb','Diamond IQ'],['nfl','Gridline'],['nba','The Key'],['hockey','Icing'],['nascar','Pete\u2019s Picks']];
 
@@ -5007,6 +5012,92 @@ document.addEventListener('DOMContentLoaded', boot);
   }
   document.addEventListener('visibilitychange', function(){ if (!document.hidden){ seen(); refreshBell(); } });
 
+  /* ── THE ALERT'S OWN PAGE ──
+     Every alert files its full content in app_settings/notify_log; the
+     notification itself only counts ("5 batters locked for hits"), and tapping
+     it opens #alert/<id>, which lists every bet it was about. */
+  var APP_NAMES = { mlb: 'Diamond IQ', mlbfree: 'Diamond IQ Free', nfl: 'Gridline', nba: 'The Key', hockey: 'Icing', nascar: 'Pete\u2019s Picks' };
+  async function logAlert(id, entry){
+    var now = Date.now();
+    var all = await readMap('notify_log', 'items');
+    await setPath('notify_log', ['items', id], JSON.stringify(Object.assign({}, entry, { t: now })));
+    var old = Object.keys(all).filter(function(k){ try { return now - JSON.parse(all[k]).t > 4 * 86400000; } catch (e) { return true; } });
+    for (var i = 0; i < old.length; i++){ try { await setPath('notify_log', ['items', old[i]], undefined); } catch (e) {} }
+  }
+  function summary(groups, max){
+    max = max || 6;
+    var l = groups.slice(0, max).map(function(g){ return '\u2022 ' + g.label; });
+    if (groups.length > max) l.push('+' + (groups.length - max) + ' more');
+    return l.join('\n');
+  }
+  async function openAlert(id){
+    if (typeof currentSite !== 'undefined' && currentSite) closeApp(true);
+    var old = document.getElementById('alertovl'); if (old) old.remove();
+    var ovl = document.createElement('div');
+    ovl.className = 'ovl'; ovl.id = 'alertovl'; ovl.style.alignItems = 'flex-start'; ovl.style.overflowY = 'auto';
+    ovl.innerHTML = '<div class="box" style="margin:24px 0;max-width:440px"><p class="sub">Opening the alert\u2026</p></div>';
+    document.body.appendChild(ovl);
+    lockPage('alert');
+    var close = function(){ ovl.remove(); unlockPage('alert'); try { if (/^#alert\//.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); } catch (e) {} };
+    ovl.addEventListener('click', function(e){ if (e.target === ovl) close(); });
+    var a = null;
+    try { var items = await readMap('notify_log', 'items'); a = items[id] ? JSON.parse(items[id]) : null; } catch (e) {}
+    var h = '<div class="box" style="margin:24px 0;max-width:440px">';
+    if (!a){
+      h += '<h3>This alert has expired</h3><p class="sub">Alerts are kept for 4 days. Everything it pointed to is still in the apps.</p>';
+    } else {
+      h += '<h3 style="margin-bottom:4px">' + esc(a.title || 'Alert') + '</h3>' +
+        '<div class="hint" style="margin:0 0 4px">' + esc(new Date(a.t).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</div>' +
+        (a.sub ? '<p class="sub" style="margin:0 0 10px">' + esc(a.sub) + '</p>' : '');
+      (a.groups || []).forEach(function(g, gi){
+        var go = g.go || g.app || '';
+        var goKey = String(go).split(/[\/@]/)[0];
+        var canGo = go && (goKey === 'superlocks' ? superLocksAllowed() : appGranted(goKey));
+        h += '<div class="agrp"><div class="alab">' + esc(g.label) + (g.app && APP_NAMES[g.app] && !/\u00b7/.test(g.label) ? ' <span class="hint" style="font-weight:600">\u00b7 ' + esc(APP_NAMES[g.app]) + '</span>' : '') + '</div>' +
+          (g.rows || []).map(function(r){ return '<div class="arow">' + esc(r) + '</div>'; }).join('') +
+          (canGo ? '<button class="ago" data-go="' + esc(go) + '">' + (goKey === 'superlocks' ? 'Open Super Locks' : 'Open in ' + esc(APP_NAMES[goKey] || goKey)) + ' \u2192</button>' : '') +
+          '</div>';
+      });
+    }
+    h += '<button class="close" id="al-close" style="margin-top:16px">Back to The Board</button></div>';
+    ovl.innerHTML = h;
+    ovl.querySelector('#al-close').onclick = close;
+    ovl.querySelectorAll('.ago').forEach(function(b){ b.onclick = function(){ var go = b.getAttribute('data-go'); close(); route('#' + go); }; });
+  }
+  window.jbOpenAlert = openAlert;
+
+  /* ── MY BETS → the worker (owner only) ──
+     Late-scratch alerts cover only bets ticked in an app's My Bets. Those slips
+     live on the phone (shared by The Board and the apps inside it), so The
+     Board copies the open ones to app_settings/my_bets whenever they change. */
+  var MYB_KEYS = { mlb: 'fablehits_mybets_v1', nba: 'nba_mybets_v1', hockey: 'nhl_mybets_v1', nfl: 'nfl_mybets_v1' };
+  function openBets(){
+    var today = slTodayPT(), out = [];
+    Object.keys(MYB_KEYS).forEach(function(app){
+      var all = []; try { all = JSON.parse(localStorage.getItem(MYB_KEYS[app]) || '[]') || []; } catch (e) {}
+      var open = all.filter(function(b){ return b && b.desc && b.g == null; });
+      if (app === 'nfl'){                       // NFL slips are by week: only the newest week's
+        var wk = open.map(function(b){ return String(b.d || ''); }).sort().pop();
+        open = open.filter(function(b){ return String(b.d || '') === wk; });
+      } else open = open.filter(function(b){ return String(b.d || '') >= today; });
+      open.forEach(function(b){ out.push({ app: app, desc: String(b.desc).slice(0, 160), d: String(b.d || '') }); });
+    });
+    return out.slice(-150);
+  }
+  var slipSent = null, slipTimer = null;
+  async function syncSlip(force){
+    if (!ownerHere()) return;
+    var bets = openBets(), sig = JSON.stringify(bets);
+    if (!force && sig === slipSent) return;
+    slipSent = sig;
+    try { await setPath('my_bets', ['owner'], JSON.stringify({ at: Date.now(), bets: bets })); } catch (e) { slipSent = null; }
+  }
+  window.addEventListener('storage', function(e){
+    if (!e.key || !/_mybets_v1$/.test(e.key)) return;
+    clearTimeout(slipTimer); slipTimer = setTimeout(function(){ syncSlip(false); }, 1500);
+  });
+  window.jbSyncSlip = syncSlip;
+
   /* ── where a tapped alert lands ──
        #superlocks              Super Locks, live
        #superlocks@2026-12-27   Super Locks results for that day
@@ -5025,6 +5116,8 @@ document.addEventListener('DOMContentLoaded', boot);
   function route(hash){
     var h = String(hash || '').replace(/^#/, '');
     if (!h) return false;
+    var al = h.match(/^alert\/(.+)$/);
+    if (al){ openAlert(decodeURIComponent(al[1])); return true; }
     var m = h.match(/^superlocks(?:@(\d{4}-\d{2}-\d{2}))?$/);
     if (m){
       if (typeof currentSite !== 'undefined' && currentSite) closeApp(true);
@@ -5068,7 +5161,19 @@ document.addEventListener('DOMContentLoaded', boot);
          reads complete on the lock screen. */
       var cap = function(t){ return String(t || '').toLowerCase().replace(/(^|\s)\S/g, function(c){ return c.toUpperCase(); }).replace(/\b(Dk|Ml|Ats|Hr|Bb|K)\b/g, function(w){ return w.toUpperCase(); }); };
       var betLine = function(l){ return cap(l.cat) + ': ' + String(l.desc || '').trim() + (l.gm ? ' (' + l.gm + ')' : ''); };
-      var bullets = function(rows, max){ var b = rows.slice(0, max); if (rows.length > max) b.push('+' + (rows.length - max) + ' more'); return b; };
+      /* "5 batters locked for hits": how a group of locks is counted. Plain
+         words for the common bet types; the category's own name otherwise. */
+      var PHRASE = { hits: ['batter locked for a hit', 'batters locked for hits'], hr: ['batter locked to homer', 'batters locked to homer'],
+        winner: ['winner', 'winners'], gm: ['game winner', 'game winners'], anytimeTd: ['anytime TD scorer', 'anytime TD scorers'],
+        goal: ['goal scorer', 'goal scorers'], point: ['point scorer', 'point scorers'], kP: ['pitcher strikeout pick', 'pitcher strikeout picks'],
+        top5: ['top-5 finisher', 'top-5 finishers'], top10: ['top-10 finisher', 'top-10 finishers'] };
+      var phrase = function(key, cat, n){ var p = PHRASE[key]; return n + ' ' + (p ? p[n === 1 ? 0 : 1] : cap(cat).toLowerCase() + (n === 1 ? ' pick' : ' picks')); };
+      var groupLocks = function(list, many, go){
+        var by = {}, order = [];
+        list.forEach(function(x){ var k = x.a.key + '|' + x.l.key; if (!by[k]){ by[k] = { a: x.a, l: x.l, rows: [] }; order.push(k); } by[k].rows.push(x.row); });
+        order.sort(function(p, q){ return by[q].rows.length - by[p].rows.length; });
+        return order.map(function(k){ var g = by[k]; return { label: phrase(g.l.key, g.l.cat, g.rows.length) + (many ? ' \u00b7 ' + g.a.name : ''), app: g.a.key, go: go || g.a.key, rows: g.rows }; });
+      };
       SL_DATE = null;
       var cfgs = await slConfigs();
       var lanes = await slLanes(cfgs);
@@ -5081,10 +5186,11 @@ document.addEventListener('DOMContentLoaded', boot);
       });
       if (fresh.length){
         var many = Object.keys(appsWith).length > 1;
-        var rows = fresh.map(function(x){ return '\u2022 ' + (many ? x.a.name + ' \u00b7 ' : '') + betLine(x.l); });
-        await queue({ kind: 'superlocks', tag: 'superlocks', url: 'index.html#superlocks',
-          title: fresh.length === 1 ? '\u26a1 New Super Lock \u00b7 ' + fresh[0].a.name : '\u26a1 ' + fresh.length + ' new Super Locks' + (many ? '' : ' \u00b7 ' + fresh[0].a.name),
-          body: bullets(rows, 8).join('\n') + '\nBet types graded ' + SL_MIN_PCT + '%+ all-time (min ' + SL_MIN_N + ').' });
+        var groups = groupLocks(fresh.map(function(x){ return { a: x.a, l: x.l, row: String(x.l.desc || '').trim() + (x.l.gm ? ' \u00b7 ' + x.l.gm : '') }; }), many, 'superlocks');
+        var sid = 'superlocks-' + Date.now();
+        var stitle = fresh.length === 1 ? '\u26a1 New Super Lock \u00b7 ' + fresh[0].a.name : '\u26a1 ' + fresh.length + ' new Super Locks' + (many ? '' : ' \u00b7 ' + fresh[0].a.name);
+        await logAlert(sid, { kind: 'superlocks', title: stitle, sub: 'From bet types graded ' + SL_MIN_PCT + '%+ all-time (min ' + SL_MIN_N + ' graded).', groups: groups });
+        await queue({ kind: 'superlocks', tag: 'superlocks', url: 'index.html#alert/' + sid, title: stitle, body: summary(groups) });
         out.push(fresh.length + ' new Super Lock(s)');
       }
 
@@ -5128,10 +5234,17 @@ document.addEventListener('DOMContentLoaded', boot);
                 ? g.map(function(l){ return (l.hit ? '\u2705 ' : '\u274c ') + betLine(l); }).join('\n')
                 : cats.slice(0, 5).map(function(c){ return '\u2022 ' + c + ' ' + byCat[c].h + '/' + byCat[c].n; }).join('\n') + (cats.length > 5 ? '\n+' + (cats.length - 5) + ' more bet types' : ''));
           }
-          await queue({ kind: 'results', app: A.key, tag: 'results-' + A.key,
-            url: 'index.html#' + A.key + '/facts',             // the app's own Results
-            urlSuper: 'index.html#superlocks@' + d,            // members with Super Locks: that day's results there
-            title: A.name + ' \u00b7 ' + nice + ' results', body: body });
+          var rid = 'results-' + A.key + '-' + d;
+          var rgroups = [];
+          if (g.length){
+            var byK = {}, ko = [];
+            g.forEach(function(l){ if (!byK[l.key]){ byK[l.key] = { l: l, rows: [], h: 0 }; ko.push(l.key); } byK[l.key].rows.push((l.hit ? '\u2705 ' : '\u274c ') + String(l.desc || '').trim() + (l.gm ? ' \u00b7 ' + l.gm : '')); if (l.hit) byK[l.key].h++; });
+            ko.sort(function(p, q){ return byK[q].rows.length - byK[p].rows.length; });
+            rgroups = ko.map(function(k){ var x = byK[k]; return { label: cap(x.l.cat) + ' \u00b7 ' + x.h + '/' + x.rows.length + ' hit', app: A.key, go: A.key + '/facts', rows: x.rows }; });
+          }
+          var rtitle = A.name + ' \u00b7 ' + nice + ' results';
+          await logAlert(rid, { kind: 'results', app: A.key, title: rtitle, sub: g.length ? 'Top picks (bet types ' + SL_MIN_PCT + '%+) and how each did.' : 'None of this day\u2019s picks were in a bet type graded ' + SL_MIN_PCT + '%+.', groups: rgroups });
+          await queue({ kind: 'results', app: A.key, tag: 'results-' + A.key, url: 'index.html#alert/' + rid, title: rtitle, body: body });
           out.push(A.name + ' ' + d + ' graded');
           break;
         }
@@ -5144,6 +5257,9 @@ document.addEventListener('DOMContentLoaded', boot);
     window.__cronDone = true;
   }
   if (new URLSearchParams(location.search).get('cron') === 'notify') document.addEventListener('DOMContentLoaded', function(){ setTimeout(runNotifyCron, 0); });
+
+  document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'hidden') syncSlip(false); });
+  setTimeout(function(){ syncSlip(true); }, 4000);
 
   /* Every way into The Board ends in markLockedCards(); the ask follows it. */
   var _mark = window.markLockedCards;
