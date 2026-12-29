@@ -522,7 +522,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-29e';
+var BOARD_BUILD = '2026-12-29f';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -4407,6 +4407,12 @@ async function slReadJson(cfg, path){
   if (typeof f.bars === 'string'){ try { f.bars = JSON.parse(f.bars); } catch (e){ f.bars = null; } }
   return f;
 }
+/* "Connor McDavid (EDM) — 1+ point" and "Connor McDavid 1+ point 82% → 2P"
+   are the same pick: drop the result, parentheses, dashes and percentages. */
+function slPickKey(d){
+  return String(d || '').split('\u2192')[0].replace(/\([^)]*\)/g, ' ').replace(/[\u2014\u2013]/g, ' ').replace(/\d+%/g, ' ')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+}
 async function slUnitsLane(cfgs, opts){
   /* Each daily app's grading run publishes its per-bet-type record (at the
      shared lock settings) in one summary doc: one read, and the same numbers
@@ -4436,12 +4442,26 @@ async function slUnitsLane(cfgs, opts){
     if (praw && praw.fields && praw.fields.data && praw.fields.data.stringValue){
       try { punits = JSON.parse(praw.fields.data.stringValue) || []; } catch (e) {}
     }
+    /* What was actually shown that day (archived by the app's runs). When it
+       exists, only those picks are graded; a bet type whose text can't be
+       matched falls back to the bar. Days before the archive use the bar. */
+    var shown = opts.shownColl ? await slReadJson(NFLP, opts.shownColl + '/' + SL_DATE) : null;
+    var shownKey = null, shownCats = {}, matchedCats = {};
+    if (shown && Array.isArray(shown.locks)){
+      shownKey = {};
+      shown.locks.forEach(function(l){ shownKey[l.cat + '|' + slPickKey(l.desc)] = 1; shownCats[l.cat] = 1; });
+      punits.forEach(function(u){ if (shownKey[u.cat + '|' + slPickKey(u.desc)]) matchedCats[u.cat] = 1; });
+    }
     var plocks = [];
     punits.forEach(function(u){
       var q = qual[u.cat];
       if (!q) return;
-      var pb = pbars && pbars[u.cat];
-      if (pb != null ? !(u.metric >= pb) : !opts.qualifies(u)) return;
+      if (shownKey && (matchedCats[u.cat] || !shownCats[u.cat])){
+        if (!shownKey[u.cat + '|' + slPickKey(u.desc)]) return;
+      } else {
+        var pb = pbars && pbars[u.cat];
+        if (pb != null ? !(u.metric >= pb) : !opts.qualifies(u)) return;
+      }
       plocks.push({ cat: (opts.labels[u.cat] || u.cat).toUpperCase(), key: u.cat, kind: slKind(u.cat), gm: u.gm || slGmFrom(u.desc), catPct: q.pct, catN: q.n,
         desc: slDescNoGm(u.desc || ''), metric: u.metric != null ? u.metric : '', hit: opts.hitOf(u) });
     });
@@ -4480,13 +4500,13 @@ function slLanes(cfgs){
   var nbaTh = cfgs.nbaTh, iceTh = cfgs.iceTh;   // with the player-props bar the graded record sets
   return Promise.all([
     slPremiumLane(cfgs),
-    slUnitsLane(cfgs, { cacheKey: 'nba', coll: 'nba_accuracy', todayDoc: 'nba/today', summaryDoc: 'nba/allTime', name: 'The Key', key: 'nba',
+    slUnitsLane(cfgs, { cacheKey: 'nba', coll: 'nba_accuracy', todayDoc: 'nba/today', summaryDoc: 'nba/allTime', shownColl: 'nba_shown', name: 'The Key', key: 'nba',
       rates: function(u, pth){ nbaTh = slWithPropsTh(cfgs.nbaTh, u, pth); return nbaRates(u, nbaTh, cfgs.nbaTol); },
       qualifies: function(u){ var TH = NBA_TH_MAP; return TH[u.cat] && u.metric != null && u.metric >= (nbaTh[TH[u.cat]] || 0); },
       hitOf: function(u){ return !!u.hit; },
       labels: NBA_LABELS,
       season: 'NBA runs Oct–Jun' }),
-    slUnitsLane(cfgs, { cacheKey: 'ice', coll: 'nhl_accuracy', todayDoc: 'nhl/today', summaryDoc: 'nhl/allTime', name: 'Icing', key: 'hockey',
+    slUnitsLane(cfgs, { cacheKey: 'ice', coll: 'nhl_accuracy', todayDoc: 'nhl/today', summaryDoc: 'nhl/allTime', shownColl: 'nhl_shown', name: 'Icing', key: 'hockey',
       rates: function(u, pth){ iceTh = slWithPropsTh(cfgs.iceTh, u, pth); return iceRates(u, iceTh, cfgs.iceTol); },
       qualifies: function(u){ var TH = ICE_TH_MAP; return TH[u.cat] && u.metric != null && u.metric >= (iceTh[TH[u.cat]] || 0); },
       hitOf: function(u){ return !!u.hit; },
@@ -4497,7 +4517,7 @@ function slLanes(cfgs){
       qualifies: function(){ return false; }, hitOf: function(){ return null; },
       labels: NFL_LABELS,
       season: 'NFL runs Sep–Feb' }),
-    slUnitsLane(cfgs, { cacheKey: 'nascar', coll: 'nascar_accuracy', todayDoc: 'nascar/today', summaryDoc: 'nascar/allTime', name: "Pete's Picks", key: 'nascar', maxAgeDays: 6,
+    slUnitsLane(cfgs, { cacheKey: 'nascar', coll: 'nascar_accuracy', todayDoc: 'nascar/today', summaryDoc: 'nascar/allTime', shownColl: 'nascar_shown', name: "Pete's Picks", key: 'nascar', maxAgeDays: 6,
       rates: function(u){ return nascarRates(u, cfgs.nascarTh); },
       qualifies: function(u){ var TH = { winner:'winner', top5:'top5', top10:'top10', top15:'top15', h2h:'h2h' }; return TH[u.cat] && u.metric != null && u.metric >= cfgs.nascarTh[TH[u.cat]]; },
       hitOf: function(u){ return !!u.hit; },

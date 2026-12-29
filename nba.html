@@ -223,6 +223,18 @@ async function fbRead(col, doc){
   if (keep && s){ try { localStorage.setItem(kk, s); } catch (e) {} }
   return s ? JSON.parse(s) : null;
 }
+/* SHOWN-LOCKS ARCHIVE: every lock published for a date, kept as a union across
+   the day's runs ({ns}_shown/{date}). The Board's Results grade exactly these —
+   not every graded candidate that later cleared the bar — so a past day shows
+   what was actually put in front of you. One read + one write per run. */
+async function archiveShown(date, locks){
+  try {
+    const prev = await fbRead(FB_NS + '_shown', date);
+    const seen = {}, out = [];
+    for (const l of ((prev && prev.locks) || []).concat(locks)){ const k = l.cat + '|' + l.desc; if (seen[k]) continue; seen[k] = 1; out.push({ cat: l.cat, desc: l.desc, gm: l.gm }); }
+    await fbWrite(FB_NS + '_shown', date, { date: date, locks: out });
+  } catch (e) {}
+}
 async function fbWrite(col, doc, obj){
   if (!fbReady()) return false;
   const body = { fields: { data: { stringValue: JSON.stringify(obj) }, t: { stringValue: new Date().toISOString() } } };
@@ -1859,7 +1871,7 @@ async function runCronGrade(){
         } catch (e){ clog('learned picks warn: ' + e.message); }
         await sleep(60);
       }
-      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: catTh('lrnSafe'), bars: catBars() });  // Super Locks judges props at this same bar
+      await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: catTh('lrnSafe'), bars: catBars() }); await archiveShown(tdate, tlocks);  // Super Locks judges props at this same bar
       clog('published ' + tlocks.length + ' lock(s) to nba/today for the Board');
     } catch (e){ clog('today-locks publish warn: ' + (e && e.message || e)); }
     /* CHAMPION vs CHALLENGER: with Lab weights applied, also grade the DEFAULT
