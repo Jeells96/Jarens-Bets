@@ -33,7 +33,7 @@
   --bulb:#f5b642;       /* amber chrome accent / LIVE */
   --mlb:#e2574c;        /* Diamond IQ lane */
   --nfl:#3fd97a;        /* Gridline lane (green) */
-  --nba:#f6863a; --nhl:#4cc9f0;        /* Hardwood IQ lane */
+  --nba:#f6863a; --nhl:#4cc9f0;        /* The Key lane */
 }
 *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 html,body{ margin:0; padding:0; background:var(--board); color:var(--bone);
@@ -524,7 +524,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-30a';
+var BOARD_BUILD = '2026-12-30b';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -591,7 +591,7 @@ var SITES = [
     tagline: 'Nightly projections, graded honestly.',
     url: './nba.html',
     accuracy: {
-      // The doc Hardwood IQ writes on regrade. Lights up after the first
+      // The doc The Key writes on regrade. Lights up after the first
       // online "Regrade all" once the app is deployed to NBABets.
       mode: 'doc',
       projectId: 'nflbets-45561',

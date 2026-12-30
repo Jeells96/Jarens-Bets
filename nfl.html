@@ -1380,7 +1380,17 @@ async function fsGetDoc(path) {
   if (!res.ok) throw fbErr('read ' + path, res.status);
   return fsDecodeDoc(await res.json());
 }
+/* Shared season docs are written by the grading runs only: a phone grading
+   from whatever it has locally must never overwrite the record, the weekly
+   graded docs, the bars or this week's locks that everyone reads. Settings
+   (config, lab_cfg) and the DK odds pull stay writable. */
+const GL_RUN = /[?&](cron|lab)=/.test(location.search);
+function glPhoneBlocked(path){
+  if (GL_RUN) return false;
+  return /^accuracy\/(\d{4}_|bars$|health$|labReport$|labShadow$|labHistory$)/.test(path) || /^gridline\/(allTime|todayLocks)$/.test(path);
+}
 async function fsSetDoc(path, obj) {
+  if (glPhoneBlocked(path)) return null;
   // PATCH creates-or-merges the named fields
   const fields = {};
   const masks = [];

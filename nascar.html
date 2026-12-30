@@ -176,6 +176,56 @@ async function fbRead(col, doc){
   if (keep && s){ try { localStorage.setItem(kk, s); } catch (e) {} }
   return s ? JSON.parse(s) : null;
 }
+/* SHARED DOCS ARE WRITTEN BY THE GRADING RUNS ONLY. A phone that regrades
+   from whatever it has locally must never overwrite the season record, the
+   props model, tonight's locks or the graded units everyone reads — a partial
+   phone regrade once replaced the props model with a near-empty one. */
+const FB_RUN_ONLY = /^(allTime|learner|today|health|labHistory|labReport|labShadow)$/;
+function fbPhoneBlocked(col, doc){
+  if (!FB_KEEP_ON) return false;                         // grading / lab runs write everything
+  if (col === FB_NS && FB_RUN_ONLY.test(doc)) return true;
+  return /_(accuracy|shown)$/.test(col);
+}
+/* PHONE COPY OF THE WRITE-ONCE HISTORY (box scores, DraftKings lines). Listing
+   a collection costs one read per document — hundreds — so each phone keeps
+   its own copy (IndexedDB) and afterwards re-reads only the newest days. */
+const FB_IMM = /_(recs|dk|dkprops)$/;
+const fbIdb = (function(){
+  let dbp = null;
+  function db(){ if (!dbp) dbp = new Promise(function(res, rej){ try { const r = indexedDB.open('fb_hist_' + FB_NS, 1); r.onupgradeneeded = function(){ r.result.createObjectStore('c'); }; r.onsuccess = function(){ res(r.result); }; r.onerror = function(){ rej(r.error); }; } catch (e){ rej(e); } }); return dbp; }
+  return {
+    get: async function(k){ try { const d = await db(); return await new Promise(function(res){ const q = d.transaction('c').objectStore('c').get(k); q.onsuccess = function(){ res(q.result || null); }; q.onerror = function(){ res(null); }; }); } catch (e){ return null; } },
+    set: async function(k, v){ try { const d = await db(); await new Promise(function(res){ const t = d.transaction('c', 'readwrite'); t.objectStore('c').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch (e) {} }
+  };
+})();
+async function fbListColPhone(col, full){
+  const c = await fbIdb.get(col);
+  const ids = c && c.docs ? Object.keys(c.docs) : [];
+  const dated = ids.length && ids.every(function(i){ return /^\d{4}-\d{2}-\d{2}$/.test(i); });
+  const day = new Date().toISOString().slice(0, 10);
+  // no copy yet, ids that aren't dates, or a week since the last full listing: list it all once
+  if (!c || !dated || !c.full || (Date.now() - c.full) > 7 * 86400000){
+    const docs = await full(col);
+    await fbIdb.set(col, { docs: docs, full: Date.now() });
+    return docs;
+  }
+  // otherwise only the days since (and a few before) the newest kept one
+  const newest = ids.sort().pop();
+  let d = new Date(Math.min(Date.parse(newest + 'T12:00:00Z') - 4 * 86400000, Date.now() - 4 * 86400000));
+  const docs = c.docs;
+  for (let n = 0; n < 40 && d.toISOString().slice(0, 10) <= day; n++, d = new Date(d.getTime() + 86400000)){
+    const id = d.toISOString().slice(0, 10);
+    try {
+      const res = await fetch(fbDocUrl(col, id));
+      if (res.status === 404){ delete docs[id]; continue; }
+      if (!res.ok) continue;
+      const j = await res.json(); const s = j.fields && j.fields.data && j.fields.data.stringValue;
+      if (s) docs[id] = JSON.parse(s);
+    } catch (e) {}
+  }
+  await fbIdb.set(col, { docs: docs, full: c.full });
+  return docs;
+}
 /* SHOWN-LOCKS ARCHIVE: every lock published for a date, kept as a union across
    the day's runs ({ns}_shown/{date}). The Board's Results grade exactly these —
    not every graded candidate that later cleared the bar — so a past day shows
@@ -190,6 +240,7 @@ async function archiveShown(date, locks){
 }
 async function fbWrite(col, doc, obj){
   if (!fbReady()) return false;
+  if (fbPhoneBlocked(col, doc)) return false;
   const body = { fields: { data: { stringValue: JSON.stringify(obj) }, t: { stringValue: new Date().toISOString() } } };
   const res = await fetch(fbDocUrl(col, doc) + '&updateMask.fieldPaths=data&updateMask.fieldPaths=t', {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -199,6 +250,7 @@ async function fbWrite(col, doc, obj){
 }
 async function fbListCol(col){
   if (!fbReady()) return {};
+  if (FB_KEEP_ON && FB_IMM.test(col) && !fbListCol._raw) return fbListColPhone(col, async function(c){ fbListCol._raw = true; try { return await fbListCol(c); } finally { fbListCol._raw = false; } });
   const out = {}; let tok = '';
   for (let page = 0; page < 4; page++){
     const url = 'https://firestore.googleapis.com/v1/projects/' + FB.projectId +
