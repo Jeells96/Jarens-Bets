@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<script src="./edgefs.js?v=1"></script>
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="theme-color" content="#0b0d10" />
@@ -1374,6 +1375,9 @@ function fbErr(kind, status){
   return e;
 }
 async function fsGetDoc(path) {
+  // through the Cloudflare worker first: one shared copy, bundled requests
+  const ev = window.EdgeFS ? await EdgeFS.get(FIREBASE.projectId, path) : undefined;
+  if (ev !== undefined) return ev ? fsDecodeDoc(ev) : null;
   const url = FS_BASE + '/' + path + '?key=' + FIREBASE.apiKey;
   const res = await fetch(url);
   if (res.status === 404) return null;
@@ -1391,6 +1395,7 @@ function glPhoneBlocked(path){
 }
 async function fsSetDoc(path, obj) {
   if (glPhoneBlocked(path)) return null;
+  if (window.EdgeFS) EdgeFS.wrote(FIREBASE.projectId, path);
   // PATCH creates-or-merges the named fields
   const fields = {};
   const masks = [];

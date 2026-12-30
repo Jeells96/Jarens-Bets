@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<script src="./edgefs.js?v=1"></script>
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
 <script src="./learner.js?v=6"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
@@ -286,6 +287,13 @@ const FB_KEEP_ON = !/[?&](cron|lab)=/.test(location.search);
 async function fbRead(col, doc){
   if (!fbReady()) return null;
   const kk = 'fbkeep_' + col + '/' + doc, keep = FB_KEEP_ON && FB_KEEP.test(doc);
+  // through the Cloudflare worker first: one shared copy, bundled requests
+  const ev = window.EdgeFS ? await EdgeFS.get(FB.projectId, col + '/' + doc) : undefined;
+  if (ev !== undefined){
+    const es = ev && ev.fields && ev.fields.data && ev.fields.data.stringValue;
+    if (keep && es){ try { localStorage.setItem(kk, es); } catch (e) {} }
+    return es ? JSON.parse(es) : null;
+  }
   let res;
   try { res = await fetch(fbDocUrl(col, doc)); }
   catch (e){ if (keep){ const c = localStorage.getItem(kk); if (c) return JSON.parse(c); } throw e; }
@@ -319,6 +327,14 @@ const fbIdb = (function(){
   };
 })();
 async function fbListColPhone(col, full){
+  // one load per collection at a time: callers arriving mid-load share it
+  fbListColPhone.inflight = fbListColPhone.inflight || {};
+  if (fbListColPhone.inflight[col]) return fbListColPhone.inflight[col];
+  const job = fbListColPhoneRun(col, full);
+  fbListColPhone.inflight[col] = job;
+  try { return await job; } finally { delete fbListColPhone.inflight[col]; }
+}
+async function fbListColPhoneRun(col, full){
   const c = await fbIdb.get(col);
   const ids = c && c.docs ? Object.keys(c.docs) : [];
   const dated = ids.length && ids.every(function(i){ return /^\d{4}-\d{2}-\d{2}$/.test(i); });
@@ -333,16 +349,20 @@ async function fbListColPhone(col, full){
   const newest = ids.sort().pop();
   let d = new Date(Math.min(Date.parse(newest + 'T12:00:00Z') - 4 * 86400000, Date.now() - 4 * 86400000));
   const docs = c.docs;
-  for (let n = 0; n < 40 && d.toISOString().slice(0, 10) <= day; n++, d = new Date(d.getTime() + 86400000)){
-    const id = d.toISOString().slice(0, 10);
+  const want = [];
+  for (let n = 0; n < 40 && d.toISOString().slice(0, 10) <= day; n++, d = new Date(d.getTime() + 86400000)) want.push(d.toISOString().slice(0, 10));
+  await Promise.all(want.map(async function(id){
     try {
-      const res = await fetch(fbDocUrl(col, id));
-      if (res.status === 404){ delete docs[id]; continue; }
-      if (!res.ok) continue;
-      const j = await res.json(); const s = j.fields && j.fields.data && j.fields.data.stringValue;
+      let j = window.EdgeFS ? await EdgeFS.get(FB.projectId, col + '/' + id) : undefined;
+      if (j === undefined){
+        const res = await fetch(fbDocUrl(col, id));
+        if (res.status === 404) j = null; else if (!res.ok) return; else j = await res.json();
+      }
+      if (j === null){ delete docs[id]; return; }
+      const s = j.fields && j.fields.data && j.fields.data.stringValue;
       if (s) docs[id] = JSON.parse(s);
     } catch (e) {}
-  }
+  }));
   await fbIdb.set(col, { docs: docs, full: c.full });
   return docs;
 }
@@ -361,6 +381,7 @@ async function archiveShown(date, locks){
 async function fbWrite(col, doc, obj){
   if (!fbReady()) return false;
   if (fbPhoneBlocked(col, doc)) return false;
+  if (window.EdgeFS) EdgeFS.wrote(FB.projectId, col + '/' + doc);
   const body = { fields: { data: { stringValue: JSON.stringify(obj) }, t: { stringValue: new Date().toISOString() } } };
   const res = await fetch(fbDocUrl(col, doc) + '&updateMask.fieldPaths=data&updateMask.fieldPaths=t', {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
