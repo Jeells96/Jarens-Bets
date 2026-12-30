@@ -219,17 +219,30 @@ ENG.sectionHtml = function(o){
   const rs = o.rec('lrnSafe'), safeOk = !!(rs && rs.pct >= ENG.TARGET && rs.n >= ENG.MIN_N);
   const isLock = c => tab === 'safe' && safeOk && Math.round(100 * c.ch) >= o.th.safe;
   const rows = tab === 'safe'
-    ? (o.lists.safe || []).slice().sort((a, b) => b.ch - a.ch).slice(0, 10)
-    : (o.lists.value || []).filter(c => Math.round(100 * c.edge) >= o.th.value).sort((a, b) => b.edge - a.edge).slice(0, 10);
+    ? (o.lists.safe || []).slice().sort((a, b) => b.ch - a.ch).slice(0, 60)
+    : (o.lists.value || []).filter(c => Math.round(100 * c.edge) >= o.th.value).sort((a, b) => b.edge - a.edge).slice(0, 60);
   if (!o.live) h += '<div class="small muted" style="padding:6px 0 2px;text-align:center">No games today</div>';
   else if (!rows.length) h += '<div class="small muted" style="padding:6px 0 2px;text-align:center">' + (o.loading ? 'Loading\u2026' : 'Nothing today') + '</div>';
   else {
-    h += rows.map(c => { const lk = isLock(c);
-      return '<div style="display:flex;gap:8px;align-items:center;border-top:1px solid rgba(255,255,255,.07);padding:6px 0;font-size:.78rem' + (tab === 'safe' && !lk ? ';opacity:.45' : '') + '">' +
+    /* One group per prop type ("Under 0.5 assists", "Anytime goal"), each with
+       its own record when the app has one; 5 rows, the rest behind "+N more". */
+    const groups = [], byType = {};
+    rows.forEach(c => { const t = ENG.propType(o.pickText(c)) || 'Other';
+      if (!byType[t]){ byType[t] = { t: t, rows: [] }; groups.push(byType[t]); } byType[t].rows.push(c); });
+    const row = (c, lk) => '<div style="display:flex;gap:8px;align-items:center;border-top:1px solid rgba(255,255,255,.07);padding:6px 0;font-size:.78rem' + (tab === 'safe' && !lk ? ';opacity:.45' : '') + '">' +
         '<span style="flex:1;line-height:1.3"><b>' + esc(c.r.name) + '</b> ' + esc(o.pickText(c)) + '</span>' +
         '<span style="min-width:44px;text-align:right;font-variant-numeric:tabular-nums">' + ENG.lineTxt(c.price) + '</span>' +
         (tab === 'safe' ? '<span style="min-width:46px;text-align:right">' + (lk ? '<b style="font-size:.64rem;letter-spacing:.08em;color:#08130b;background:var(--green,#39d98a);border-radius:5px;padding:2px 6px">LOCK</b>' : '') + '</span>' : '') +
-        '</div>'; }).join('');
+        '</div>';
+    h += groups.map(g => {
+      const tr = o.typeRec ? o.typeRec(g.t) : null;
+      const typeOk = !(tr && tr.n >= 20 && tr.pct < ENG.TARGET);   // a prop type with its own record must clear the target on it
+      const recHtml = tr && tr.n ? '<span style="font-weight:700;color:' + (tr.pct >= ENG.TARGET ? 'var(--green,#39d98a)' : 'var(--muted,#8b96a5)') + '">' + tr.pct + '% \u00b7 ' + tr.n + '</span>' : '';
+      const body = g.rows.map((c, i) => (i === 5 ? '<details class="lrnmore"><summary style="list-style:none;cursor:pointer;padding:6px 0 2px;border-top:1px solid rgba(255,255,255,.07);font-size:.72rem;font-weight:700;color:' + A + '">+' + (g.rows.length - 5) + ' more \u25be</summary>' : '') + row(c, isLock(c) && typeOk)).join('') + (g.rows.length > 5 ? '</details>' : '');
+      return '<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;align-items:baseline;font-size:.72rem;font-weight:800;letter-spacing:.04em;padding:2px 0 3px">' +
+        '<span>' + esc(g.t) + '</span>' + recHtml + '</div>' + body + '</div>';
+    }).join('');
+    if (!ENG._lrnCss && typeof document !== 'undefined'){ ENG._lrnCss = 1; const st = document.createElement('style'); st.textContent = '.lrnmore summary::-webkit-details-marker{display:none}.lrnmore[open] summary{display:none}'; document.head.appendChild(st); }
   }
   // the owner's look under the hood
   if (ENG.isOwner() && (L.factors || []).length){
