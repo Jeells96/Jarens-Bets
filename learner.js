@@ -282,3 +282,19 @@ ENG.addPx = function(px, seen, aid, key, kind, it, tip){
   else if (kind === 'yes' && pg.am != null){ S.line = S.line != null ? S.line : null; (S.ms = S.ms || []).push({ line: 0.5, o: pg.am, oOpen: isFinite(vo) ? vo : null, openLine: 0.5 }); }
 };
 if (typeof module !== 'undefined') module.exports = ENG;
+
+/* The prop itself, from a pick's text: "UNDER 0.5 assists", "Anytime goal", "1+ point". */
+ENG.propType = function(desc){
+  const d = String(desc || '').split('\u2192')[0].replace(/\([^)]*\)/g, ' ');
+  let m = d.match(/\b(OVER|UNDER)\s+([\d.]+)\s+([A-Za-z]+)/i);
+  if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2] + ' ' + m[3].toLowerCase();
+  m = d.match(/(anytime goal|1\+ [a-z]+)/i);
+  return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : '';
+};
+/* Learned-prop record split by prop type, at the props bar: { type: {hit, n} }. */
+ENG.propRecord = function(units, th){
+  const out = {};
+  for (const u of units){ if (u.cat !== 'lrnSafe' || u.hit == null || !(u.metric >= th)) continue;
+    const k = ENG.propType(u.desc); if (!k) continue; const a = out[k] = out[k] || { hit: 0, n: 0 }; a.n++; if (u.hit) a.hit++; }
+  return out;
+};

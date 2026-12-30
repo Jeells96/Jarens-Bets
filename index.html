@@ -524,7 +524,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-29g';
+var BOARD_BUILD = '2026-12-30a';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -4415,6 +4415,23 @@ function slPickKey(d){
   return String(d || '').split('\u2192')[0].replace(/\([^)]*\)/g, ' ').replace(/[\u2014\u2013]/g, ' ').replace(/\d+%/g, ' ')
     .replace(/\s+/g, ' ').trim().toLowerCase();
 }
+/* A learned prop shows its own prop type's record ("Under 0.5 points 81%")
+   when the app's summary carries one; otherwise the whole props record. */
+function slPropType(desc){
+  var d = String(desc || '').split('\u2192')[0].replace(/\([^)]*\)/g, ' ');
+  var m = d.match(/\b(OVER|UNDER)\s+([\d.]+)\s+([A-Za-z]+)/i);
+  if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2] + ' ' + m[3].toLowerCase();
+  m = d.match(/(anytime goal|1\+ [a-z]+)/i);
+  return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : '';
+}
+function slPropRec(lock, sum){
+  if (!/^lrn/.test(lock.key)) return lock;
+  lock.ptype = slPropType(lock.desc);
+  var r = sum && sum.props && lock.ptype && sum.props[lock.ptype];
+  if (r && r.n){ lock.catPct = Math.round(100 * r.hit / r.n); lock.catN = r.n; lock.ownRec = true;
+    if (r.n >= SL_MIN_N && lock.catPct < 80) return null; }   // a prop type with its own record must clear 80% on it
+  return lock;
+}
 async function slUnitsLane(cfgs, opts){
   /* Each daily app's grading run publishes its per-bet-type record (at the
      shared lock settings) in one summary doc: one read, and the same numbers
@@ -4464,8 +4481,8 @@ async function slUnitsLane(cfgs, opts){
         var pb = pbars && pbars[u.cat];
         if (pb != null ? !(u.metric >= pb) : !opts.qualifies(u)) return;
       }
-      plocks.push({ cat: (opts.labels[u.cat] || u.cat).toUpperCase(), key: u.cat, kind: slKind(u.cat), gm: u.gm || slGmFrom(u.desc), catPct: q.pct, catN: q.n,
-        desc: slDescNoGm(u.desc || ''), metric: u.metric != null ? u.metric : '', hit: opts.hitOf(u) });
+      var plk = (slPropRec({ cat: (opts.labels[u.cat] || u.cat).toUpperCase(), key: u.cat, kind: slKind(u.cat), gm: u.gm || slGmFrom(u.desc), catPct: q.pct, catN: q.n,
+        desc: slDescNoGm(u.desc || ''), metric: u.metric != null ? u.metric : '', hit: opts.hitOf(u) }, sum)); if (plk) plocks.push(plk);
     });
     return { name: opts.name, key: opts.key, locks: plocks,
       note: !punits.length ? 'No graded slate stored for this date.' : (!plocks.length ? 'No locks in an 80%+ category that day.' : '') };
@@ -4486,8 +4503,8 @@ async function slUnitsLane(cfgs, opts){
     td.locks.forEach(function(l){
       var q = qual[l.cat];
       if (!q) return;
-      locks.push({ cat: (opts.labels[l.cat] || l.cat).toUpperCase(), key: l.cat, kind: slKind(l.cat), gm: l.gm || slGmFrom(l.desc), catPct: q.pct, catN: q.n,
-        desc: slDescNoGm(l.desc || ''), metric: l.metric != null ? l.metric : '' });
+      var lk = (slPropRec({ cat: (opts.labels[l.cat] || l.cat).toUpperCase(), key: l.cat, kind: slKind(l.cat), gm: l.gm || slGmFrom(l.desc), catPct: q.pct, catN: q.n,
+        desc: slDescNoGm(l.desc || ''), metric: l.metric != null ? l.metric : '' }, sum)); if (lk) locks.push(lk);
     });
   }
   var note = !data.units.length ? opts.name + '’s graded history isn’t published yet.'
@@ -4588,11 +4605,7 @@ async function refreshSuperLocks(force){
        itself ("Under 0.5 assists", "Anytime goal") so each reads as its own card. */
     var propType = function(l){
       if (!/^lrn/.test(String(l.key || '')) && !/player props/i.test(String(l.cat || ''))) return '';
-      var d = String(l.desc || '').split('\u2192')[0].replace(/\([^)]*\)/g, ' ');
-      var m = d.match(/\b(OVER|UNDER)\s+([\d.]+)\s+([A-Za-z][A-Za-z +-]*?)\s*$/i) || d.match(/\b(OVER|UNDER)\s+([\d.]+)\s+([A-Za-z]+(?:\s[A-Za-z]+)?)/i);
-      if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2] + ' ' + m[3].trim().toLowerCase();
-      m = d.match(/(anytime goal|1\+ [a-z]+|to record a [a-z]+)/i);
-      return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : '';
+      return l.ptype || slPropType(l.desc);
     };
     var cats = [], byCat = {};
     all.forEach(function(x){

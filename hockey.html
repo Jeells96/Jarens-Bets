@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=5"></script>
+<script src="./learner.js?v=6"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -1697,7 +1697,7 @@ async function runCronGrade(){
         catsOut[k].per100 = Math.round(1000 * pr[k].s / pr[k].n) / 10; catsOut[k].px = ENG.avgLine(pr[k].d, pr[k].n); catsOut[k].pn = pr[k].n;
       }
       entries.forEach(function(e){ for (const k in catsOut) if (catsOut[k].label === e.label && catsOut[k].px != null) e.px = catsOut[k].px; }); })();
-    const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null, bars: state.bars || {} };
+    const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: entries, cats: catsOut, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null, bars: state.bars || {}, props: ENG.propRecord(flatUnits(), catTh('lrnSafe')) };
     await fbWrite(FB_NS, 'allTime', summary); // awaited — the verify below must see THIS write
     // verify-don't-trust: read the summary back before claiming success
     const check = await fbRead(FB_NS, 'allTime');

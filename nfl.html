@@ -6835,7 +6835,7 @@ if (new URLSearchParams(location.search).get('cron') === 'dk') {
 setTimeout(() => { loadRemoteDKOdds(); loadRemoteDKStatus(); pullSharedLockCfg().then(ok => { if (ok && state.activeTab === 'facts') render(); }); pullLabCfg().then(ok => { if (ok) render(); }); if (!new URLSearchParams(location.search).get('cron')) loadFirebaseAccuracy(); }, 600);
 </script>
 
-<script src="./learner.js?v=5"></script>
+<script src="./learner.js?v=6"></script>
 <script>window.__APPKEY='nfl';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=5"></script>
+<script src="./learner.js?v=6"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2593,7 +2593,7 @@ function saveGateSummary(){
     delete c.dec;
   }
   top.forEach(function(e){ for (const k in cats) if (agg[k] && agg[k].label === e.label && cats[k].px != null) e.px = cats[k].px; });
-  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null, bars: state.bars || {} };
+  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null, bars: state.bars || {}, props: ENG.propRecord(flatUnits(), catTh('lrnSafe')) };
   try { localStorage.setItem('hiq_gate', JSON.stringify(summary)); } catch (e) {}
   if (fbReady()){ fbWrite(FB_NS, 'allTime', summary).catch(function(){}); }
   return summary;
