@@ -910,12 +910,13 @@ function renderBets(){
     const meta = CAT_PLAIN[key];
     const th = lockTh(key);
     const open = !!state.betsOpen[key];
+    // bright = worth betting: clears its bar AND the bet type is at 80%+ (20+ graded); the rest grayed
+    const worth = !!(r && r.n >= 20 && r.pct >= 80 && th > 0);
     html += '<div class="card">' +
       '<div class="betshead" data-cat="' + key + '" style="cursor:pointer">' +
-        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">' +
-          '<h2 style="margin:0;color:var(--speed)">' + meta.tag + ' <span style="color:var(--mt2);font-weight:600;font-size:11px">' + (open ? '▴' : '▾') + '</span></h2>' +
-          (r ? '<span class="small dim">this bet type has hit <b style="color:var(--tx)">' + r.pct + '%</b> of the time (' + r.hit + '/' + r.n + ')</span>' : '') + '</div>' +
-        '<div class="small dim" style="margin:2px 0 6px">Bet = the driver ' + meta.what + (th > 0 ? ' · bet line: confidence <b style="color:var(--tx)">' + th + '+</b>' : ' · longshot board — no bet line, the favorite is shown for reference') + '</div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px">' +
+          '<h2 style="margin:0;color:' + (worth ? 'var(--speed)' : 'var(--mt2)') + '">' + meta.tag + ' <span style="color:var(--mt2);font-weight:600;font-size:11px">' + (open ? '▴' : '▾') + '</span></h2>' +
+          (r ? '<span class="small" style="color:' + (worth ? 'var(--gn,#39d98a)' : 'var(--mt2)') + '"><b>' + r.pct + '%</b> · ' + r.hit + '/' + r.n + '</span>' : '<span class="small dim">no record yet</span>') + '</div>' +
       '</div>';
     if (!open){
       // Collapsed: just the locks (the bets worth playing), like a bet slip.
@@ -925,12 +926,12 @@ function renderBets(){
           const tok = whyToken(key, b.aId, b.bId);
           const mkey = mybRaceDate() + '|' + key + '|' + b.aId + '|' + (b.bId || '');
           if (past) mybGrade(mkey, betsResultOk(up, key, b.aId, b.bId));
-          return '<div class="drow">' + mybBtn(mkey, String(b.txt).replace(/<[^>]*>/g, '') + ' (' + CAT_PLAIN[key].tag + ')', mybRaceDate()) + '<span class="grow">' + b.txt + betsResultMark(up, key, b.aId, b.bId) + '</span><span class="pct lock">' + Math.round(b.conf) + '</span></div>' +
+          return '<div class="drow">' + mybBtn(mkey, String(b.txt).replace(/<[^>]*>/g, '') + ' (' + CAT_PLAIN[key].tag + ')', mybRaceDate()) + '<span class="grow"' + (worth ? '' : ' style="color:var(--mt2)"') + '>' + b.txt + betsResultMark(up, key, b.aId, b.bId) + '</span><span class="pct ' + (worth ? 'lock' : 'dim') + '">' + Math.round(b.conf) + '</span></div>' +
             (state.whyOpen === tok ? whyHtml(up, key, b.aId, b.bId) : '');
         }).join('');
         if (arr.length > capN) html += '<div class="small dim" style="padding:4px 0 0">+' + (arr.length - capN) + ' more — tap the card to see them all.</div>';
       } else {
-        html += '<div class="small dim" style="padding:4px 0">No picks clear the bet line for this race — tap to see the whole field.</div>';
+        html += '<div class="small dim" style="padding:4px 0">Nothing this race</div>';
       }
     } else {
       // Expanded: EVERY driver, with a hard line at the threshold.
@@ -947,8 +948,8 @@ function renderBets(){
         }
         const mkey = mybRaceDate() + '|' + key + '|' + x.aId + '|' + (x.bId || '');
         if (past) mybGrade(mkey, betsResultOk(up, key, x.aId, x.bId));
-        return pre + '<div class="drow">' + mybBtn(mkey, String(x.txt).replace(/<[^>]*>/g, '') + ' (' + CAT_PLAIN[key].tag + ')', mybRaceDate()) + '<span class="grow"' + (isBet ? '' : ' style="color:var(--mt2)"') + '>' + x.txt + betsResultMark(up, key, x.aId, x.bId) + '</span>' +
-          '<span class="pct ' + (isBet ? 'lock' : 'dim') + '">' + Math.round(x.conf) + '</span></div>' +
+        return pre + '<div class="drow">' + mybBtn(mkey, String(x.txt).replace(/<[^>]*>/g, '') + ' (' + CAT_PLAIN[key].tag + ')', mybRaceDate()) + '<span class="grow"' + (isBet && worth ? '' : ' style="color:var(--mt2)"') + '>' + x.txt + betsResultMark(up, key, x.aId, x.bId) + '</span>' +
+          '<span class="pct ' + (isBet && worth ? 'lock' : 'dim') + '">' + Math.round(x.conf) + '</span></div>' +
           (state.whyOpen === x.tok ? whyHtml(up, key, x.aId, x.bId) : '');
       }).join('');
       if (!lineDrawn && th > 0) html += '<div class="small dim" style="padding:4px 0 0">Everyone shown clears the bet line.</div>';

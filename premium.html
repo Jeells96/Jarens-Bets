@@ -2839,18 +2839,18 @@ function renderBetsView(){
     const r=mkAllTime(m);
     const th=pbLockOf(m);
     const open=!!PB.open[m];
-    const lineWord=meta.kind==='edge'?('edge ≥ <b style="color:var(--tx)">'+th+'</b>'):('confidence <b style="color:var(--tx)">'+th+'+</b>');
+    // bright = worth betting: clears its bar AND the bet type is at 80%+ (20+ graded); the rest grayed
+    const worth=!!(r&&r.n>=20&&r.pct>=80);
     html+=`<div style="background:var(--card,#141a24);border:1px solid var(--bdr);border-radius:13px;padding:12px 13px;margin:0 12px 11px">
       <div class="pbhead" data-mk="${m}" style="cursor:pointer">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
-          <div style="font-size:.72rem;font-weight:800;letter-spacing:.08em;color:var(--rd,#ff5d5d)">${meta.tag} <span style="color:var(--mt2);font-weight:600;font-size:.62rem">${open?'▴':'▾'}</span></div>
-          ${r?`<span style="font-size:.62rem;color:var(--mt)">this bet type has hit <b style="color:var(--tx)">${r.pct}%</b> of the time (${r.h}/${r.n})${r.px!=null?` · avg <b style="color:${r.u>=0?'var(--gn,#39d98a)':'var(--tx)'}">${lineTxtA(r.px)}</b>`:''}</span>`:''}
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px">
+          <div style="font-size:.72rem;font-weight:800;letter-spacing:.08em;color:${worth?'var(--rd,#ff5d5d)':'var(--mt)'}">${meta.tag} <span style="color:var(--mt2);font-weight:600;font-size:.62rem">${open?'▴':'▾'}</span></div>
+          ${r?`<span style="font-size:.62rem;color:${worth?'var(--gn,#39d98a)':'var(--mt)'}"><b>${r.pct}%</b> · ${r.h}/${r.n}${r.px!=null?` · avg <b style="color:${r.u>=0?'var(--gn,#39d98a)':'var(--tx)'}">${lineTxtA(r.px)}</b>`:''}</span>`:'<span style="font-size:.62rem;color:var(--mt2)">no record yet</span>'}
         </div>
-        <div style="font-size:.64rem;color:var(--mt2);margin:2px 0 5px">Bet = ${meta.what} · bet line: ${lineWord}</div>
       </div>`;
     if(!open){
-      if(locks.length){html+=locks.map(x=>pbRowHtml(m,x,false,Dt.res,dShown)).join('');}
-      else html+=`<div style="font-size:.66rem;color:var(--mt2);padding:3px 0">No picks clear the bet line today — tap to see every candidate.</div>`;
+      if(locks.length){html+=locks.map(x=>pbRowHtml(m,x,!worth,Dt.res,dShown)).join('');}
+      else html+=`<div style="font-size:.66rem;color:var(--mt2);padding:3px 0">Nothing today</div>`;
     }else{
       let lineDrawn=false;
       html+=all.map(x=>{
@@ -2858,7 +2858,7 @@ function renderBetsView(){
         let pre='';
         if(!q&&!lineDrawn){lineDrawn=true;
           pre=`<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed var(--rd,#ff5d5d)"></div><span style="font-size:.56rem;font-weight:800;letter-spacing:.08em;color:var(--rd,#ff5d5d);white-space:nowrap">BET LINE · ${th}${meta.kind==='edge'?' edge':''} — bet above, skip below</span><div style="flex:1;border-top:2px dashed var(--rd,#ff5d5d)"></div></div>`;}
-        return pre+pbRowHtml(m,x,!q,Dt.res,dShown);
+        return pre+pbRowHtml(m,x,!q||!worth,Dt.res,dShown);
       }).join('');
       if(!lineDrawn)html+=`<div style="font-size:.64rem;color:var(--mt2);padding:3px 0 0">Everyone shown clears the bet line.</div>`;
     }
