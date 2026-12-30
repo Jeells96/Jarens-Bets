@@ -229,16 +229,18 @@ ENG.sectionHtml = function(o){
     const groups = [], byType = {};
     rows.forEach(c => { const t = ENG.propType(o.pickText(c)) || 'Other';
       if (!byType[t]){ byType[t] = { t: t, rows: [] }; groups.push(byType[t]); } byType[t].rows.push(c); });
-    const row = (c, lk) => '<div style="display:flex;gap:8px;align-items:center;border-top:1px solid rgba(255,255,255,.07);padding:6px 0;font-size:.78rem' + (tab === 'safe' && !lk ? ';opacity:.45' : '') + '">' +
+    // grayed = below the props bar; above it reads normally, and LOCK also needs the prop type's own record
+    const row = (c, lk, above) => '<div style="display:flex;gap:8px;align-items:center;border-top:1px solid rgba(255,255,255,.07);padding:6px 0;font-size:.78rem' + (tab === 'safe' && !above ? ';opacity:.45' : '') + '">' +
         '<span style="flex:1;line-height:1.3"><b>' + esc(c.r.name) + '</b> ' + esc(o.pickText(c)) + '</span>' +
         '<span style="min-width:44px;text-align:right;font-variant-numeric:tabular-nums">' + ENG.lineTxt(c.price) + '</span>' +
         (tab === 'safe' ? '<span style="min-width:46px;text-align:right">' + (lk ? '<b style="font-size:.64rem;letter-spacing:.08em;color:#08130b;background:var(--green,#39d98a);border-radius:5px;padding:2px 6px">LOCK</b>' : '') + '</span>' : '') +
         '</div>';
+    ENG.orderGroups(groups, g => Math.max.apply(null, g.rows.map(c => tab === 'safe' ? c.ch : c.edge)));
     h += groups.map(g => {
       const tr = o.typeRec ? o.typeRec(g.t) : null;
       const typeOk = !(tr && tr.n >= 20 && tr.pct < ENG.TARGET);   // a prop type with its own record must clear the target on it
       const recHtml = tr && tr.n ? '<span style="font-weight:700;color:' + (tr.pct >= ENG.TARGET ? 'var(--green,#39d98a)' : 'var(--muted,#8b96a5)') + '">' + tr.pct + '% \u00b7 ' + tr.n + '</span>' : '';
-      const body = g.rows.map((c, i) => (i === 5 ? '<details class="lrnmore"><summary style="list-style:none;cursor:pointer;padding:6px 0 2px;border-top:1px solid rgba(255,255,255,.07);font-size:.72rem;font-weight:700;color:' + A + '">+' + (g.rows.length - 5) + ' more \u25be</summary>' : '') + row(c, isLock(c) && typeOk)).join('') + (g.rows.length > 5 ? '</details>' : '');
+      const body = g.rows.map((c, i) => (i === 5 ? '<details class="lrnmore"><summary style="list-style:none;cursor:pointer;padding:6px 0 2px;border-top:1px solid rgba(255,255,255,.07);font-size:.72rem;font-weight:700;color:' + A + '">+' + (g.rows.length - 5) + ' more \u25be</summary>' : '') + row(c, isLock(c) && typeOk, Math.round(100 * c.ch) >= o.th.safe)).join('') + (g.rows.length > 5 ? '</details>' : '');
       return '<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;align-items:baseline;font-size:.72rem;font-weight:800;letter-spacing:.04em;padding:2px 0 3px">' +
         '<span>' + esc(g.t) + '</span>' + recHtml + '</div>' + body + '</div>';
     }).join('');
@@ -303,6 +305,20 @@ ENG.propType = function(desc){
   if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2] + ' ' + m[3].toLowerCase();
   m = d.match(/(anytime goal|1\+ [a-z]+)/i);
   return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : '';
+};
+/* Sort key so the same stat sits together, overs and unders of a line side by
+   side: [stat, line, side]. "Under 0.5 threes" -> ['threes', 0.5, 1]. */
+ENG.propSortKey = function(t){
+  const m = String(t || '').match(/^(Over|Under)\s+([\d.]+)\s+(.+)$/i);
+  if (m) return [m[3].toLowerCase(), +m[2], /^under/i.test(m[1]) ? 1 : 0];
+  return [String(t || '').toLowerCase().replace(/^(anytime|1\+)\s+/, ''), -1, 0];
+};
+/* Groups ordered: stats by their strongest pick, then line, then Over/Under. */
+ENG.orderGroups = function(groups, score){
+  const best = {};
+  groups.forEach(g => { const k = ENG.propSortKey(g.t)[0]; best[k] = Math.max(best[k] == null ? -1e9 : best[k], score(g)); });
+  return groups.sort((a, b) => { const A = ENG.propSortKey(a.t), B = ENG.propSortKey(b.t);
+    return (best[B[0]] - best[A[0]]) || (A[0] < B[0] ? -1 : A[0] > B[0] ? 1 : 0) || (A[1] - B[1]) || (A[2] - B[2]); });
 };
 /* Learned-prop record split by prop type, at the props bar: { type: {hit, n} }. */
 ENG.propRecord = function(units, th){

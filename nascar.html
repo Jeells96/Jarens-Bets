@@ -983,7 +983,7 @@ function renderBets(){
     const meta = CAT_PLAIN[key];
     const th = lockTh(key);
     const open = !!state.betsOpen[key];
-    // bright = worth betting: clears its bar AND the bet type is at 80%+ (20+ graded); the rest grayed
+    // header green when the bet type is at 80%+ (20+ graded); only picks below the bet line are grayed
     const worth = !!(r && r.n >= 20 && r.pct >= 80 && th > 0);
     html += '<div class="card">' +
       '<div class="betshead" data-cat="' + key + '" style="cursor:pointer">' +
@@ -999,7 +999,7 @@ function renderBets(){
           const tok = whyToken(key, b.aId, b.bId);
           const mkey = mybRaceDate() + '|' + key + '|' + b.aId + '|' + (b.bId || '');
           if (past) mybGrade(mkey, betsResultOk(up, key, b.aId, b.bId));
-          return '<div class="drow">' + mybBtn(mkey, String(b.txt).replace(/<[^>]*>/g, '') + ' (' + CAT_PLAIN[key].tag + ')', mybRaceDate()) + '<span class="grow"' + (worth ? '' : ' style="color:var(--mt2)"') + '>' + b.txt + betsResultMark(up, key, b.aId, b.bId) + '</span><span class="pct ' + (worth ? 'lock' : 'dim') + '">' + Math.round(b.conf) + '</span></div>' +
+          return '<div class="drow">' + mybBtn(mkey, String(b.txt).replace(/<[^>]*>/g, '') + ' (' + CAT_PLAIN[key].tag + ')', mybRaceDate()) + '<span class="grow">' + b.txt + betsResultMark(up, key, b.aId, b.bId) + '</span><span class="pct lock">' + Math.round(b.conf) + '</span></div>' +
             (state.whyOpen === tok ? whyHtml(up, key, b.aId, b.bId) : '');
         }).join('');
         if (arr.length > capN) html += '<div class="small dim" style="padding:4px 0 0">+' + (arr.length - capN) + ' more — tap the card to see them all.</div>';
@@ -1021,8 +1021,8 @@ function renderBets(){
         }
         const mkey = mybRaceDate() + '|' + key + '|' + x.aId + '|' + (x.bId || '');
         if (past) mybGrade(mkey, betsResultOk(up, key, x.aId, x.bId));
-        return pre + '<div class="drow">' + mybBtn(mkey, String(x.txt).replace(/<[^>]*>/g, '') + ' (' + CAT_PLAIN[key].tag + ')', mybRaceDate()) + '<span class="grow"' + (isBet && worth ? '' : ' style="color:var(--mt2)"') + '>' + x.txt + betsResultMark(up, key, x.aId, x.bId) + '</span>' +
-          '<span class="pct ' + (isBet && worth ? 'lock' : 'dim') + '">' + Math.round(x.conf) + '</span></div>' +
+        return pre + '<div class="drow">' + mybBtn(mkey, String(x.txt).replace(/<[^>]*>/g, '') + ' (' + CAT_PLAIN[key].tag + ')', mybRaceDate()) + '<span class="grow"' + (isBet ? '' : ' style="color:var(--mt2)"') + '>' + x.txt + betsResultMark(up, key, x.aId, x.bId) + '</span>' +
+          '<span class="pct ' + (isBet ? 'lock' : 'dim') + '">' + Math.round(x.conf) + '</span></div>' +
           (state.whyOpen === x.tok ? whyHtml(up, key, x.aId, x.bId) : '');
       }).join('');
       if (!lineDrawn && th > 0) html += '<div class="small dim" style="padding:4px 0 0">Everyone shown clears the bet line.</div>';
@@ -1383,7 +1383,7 @@ async function runLab(){
 })();
 </script>
 
-<script src="./learner.js?v=7"></script>
+<script src="./learner.js?v=8"></script>
 <script>window.__APPKEY='nascar';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════

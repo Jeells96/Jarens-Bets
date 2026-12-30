@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <script src="./edgefs.js?v=1"></script>
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=7"></script>
+<script src="./learner.js?v=8"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -1308,8 +1308,8 @@ function renderBets(){
     const locks = all.filter(function(r){ return r.grade >= th2; });
     const rate = catRate(k);
     const open = !!HB.open[k];
-    // A bet worth making: above this bet type's bar AND the bet type hits the
-    // Super Locks standard. Everything else stays visible but grayed.
+    // header turns green when the bet type is at the Super Locks standard (80%+ over 20+);
+    // picks above the bet line are never grayed — only those below it
     const worth = !!(rate && rate.n >= 20 && rate.pct >= 80);
     h += '<div class="card">' +
       '<div class="hbhead" data-k="' + k + '" style="cursor:pointer">' +
@@ -1318,7 +1318,7 @@ function renderBets(){
           (rate ? '<span class="small" style="color:' + (worth ? 'var(--green,#39d98a)' : 'var(--dim,#8593a1)') + '"><b>' + rate.pct + '%</b> · ' + rate.hit + '/' + rate.n + avgLineHtml(rate) + '</span>' : '<span class="small dim">no record yet</span>') + '</div>' +
       '</div>';
     if (!open){
-      if (locks.length) h += locks.map(function(r){ return hbRowHtml(r, !worth); }).join('');
+      if (locks.length) h += locks.map(function(r){ return hbRowHtml(r, false); }).join('');
       else h += '<div class="small dim" style="padding:3px 0">Nothing today</div>';
     } else {
       let lineDrawn = false;
@@ -1329,7 +1329,7 @@ function renderBets(){
           lineDrawn = true;
           pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.6rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + th2 + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
         }
-        return pre + hbRowHtml(r, !q || !worth);
+        return pre + hbRowHtml(r, !q);
       }).join('');
       if (!lineDrawn) h += '<div class="small dim" style="padding:3px 0 0">Everyone shown clears the bet line.</div>';
     }

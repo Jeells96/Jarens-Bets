@@ -17,7 +17,7 @@
 <title>Diamond IQ Premium v3.3</title>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
-<script src="./learner.js?v=7"></script>
+<script src="./learner.js?v=8"></script>
 <style>
 :root{
   --bg:#0B0E14; --card:#131824; --card2:#1A2130; --bdr:#232B3D;
@@ -2839,7 +2839,7 @@ function renderBetsView(){
     const r=mkAllTime(m);
     const th=pbLockOf(m);
     const open=!!PB.open[m];
-    // bright = worth betting: clears its bar AND the bet type is at 80%+ (20+ graded); the rest grayed
+    // header green when the bet type is at 80%+ (20+ graded); only picks below the bet line are grayed
     const worth=!!(r&&r.n>=20&&r.pct>=80);
     html+=`<div style="background:var(--card,#141a24);border:1px solid var(--bdr);border-radius:13px;padding:12px 13px;margin:0 12px 11px">
       <div class="pbhead" data-mk="${m}" style="cursor:pointer">
@@ -2849,7 +2849,7 @@ function renderBetsView(){
         </div>
       </div>`;
     if(!open){
-      if(locks.length){html+=locks.map(x=>pbRowHtml(m,x,!worth,Dt.res,dShown)).join('');}
+      if(locks.length){html+=locks.map(x=>pbRowHtml(m,x,false,Dt.res,dShown)).join('');}
       else html+=`<div style="font-size:.66rem;color:var(--mt2);padding:3px 0">Nothing today</div>`;
     }else{
       let lineDrawn=false;
@@ -2858,7 +2858,7 @@ function renderBetsView(){
         let pre='';
         if(!q&&!lineDrawn){lineDrawn=true;
           pre=`<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed var(--rd,#ff5d5d)"></div><span style="font-size:.56rem;font-weight:800;letter-spacing:.08em;color:var(--rd,#ff5d5d);white-space:nowrap">BET LINE · ${th}${meta.kind==='edge'?' edge':''} — bet above, skip below</span><div style="flex:1;border-top:2px dashed var(--rd,#ff5d5d)"></div></div>`;}
-        return pre+pbRowHtml(m,x,!q||!worth,Dt.res,dShown);
+        return pre+pbRowHtml(m,x,!q,Dt.res,dShown);
       }).join('');
       if(!lineDrawn)html+=`<div style="font-size:.64rem;color:var(--mt2);padding:3px 0 0">Everyone shown clears the bet line.</div>`;
     }
@@ -3520,7 +3520,7 @@ async function plrnPass(log,force){
       models=E.trainAll(inst,PLRN_FEATS);
       const graded=[];
       for(const b of pk){
-        if(b.safe&&b.safe.hit!=null&&b.safe.ch>=0.7)graded.push([b.safe.r.date,'s',Math.round(100*b.safe.ch),b.safe.hit?1:0,b.safe.price]);
+        if(b.safe&&b.safe.hit!=null&&b.safe.ch>=0.7)graded.push([b.safe.r.date,'s',Math.round(100*b.safe.ch),b.safe.hit?1:0,b.safe.price,ENG.propType(plrnPick(b.safe))]);
         if(b.value&&b.value.hit!=null&&b.value.edge>=0.02)graded.push([b.value.r.date,'v',Math.round(100*b.value.edge),b.value.hit?1:0,b.value.price]);
       }
       const dates=Object.keys(px).sort();
@@ -3566,11 +3566,17 @@ function plrnRec(cat){
   const h=s.filter(g=>g[3]).length,pr=s.reduce((a,g)=>a+(g[3]?ENG.pay(g[4]):-1),0),dec=s.reduce((a,g)=>a+1+ENG.pay(g[4]),0);
   return {pct:Math.round(100*h/s.length),hit:h,n:s.length,per100:100*pr/s.length,px:ENG.avgLine(dec,s.length)};
 }
+/* Each prop type's own record at the props bar (graded picks carry their type). */
+function plrnTypeRec(t){
+  const G=(PLRN.doc&&PLRN.doc.gradedArr)||[],th=plrnSafeTh();
+  const s=G.filter(g=>g[1]==='s'&&g[2]>=th&&g[5]===t);if(!s.length)return null;
+  return {pct:Math.round(100*s.filter(g=>g[3]).length/s.length),n:s.length};
+}
 function plrnHtml(dShown){
   if(typeof ENG==='undefined')return '';
   const D=PLRN.doc,live=!!(D&&D.today&&D.today.date===dShown&&dShown===todayStr());
   const wrap=c=>({r:{name:c.n,gm:c.gm,kind:c.k,line:c.line},over:c.over,ch:c.ch,be:c.be,edge:c.edge,price:c.price});
-  const html=ENG.sectionHtml({L:D,title:'PLAYER PROPS',words:PLRN_WORDS,kindWords:PLRN_KIND_WORDS,loadingModel:PLRN.loading,
+  const html=ENG.sectionHtml({typeRec:plrnTypeRec,L:D,title:'PLAYER PROPS',words:PLRN_WORDS,kindWords:PLRN_KIND_WORDS,loadingModel:PLRN.loading,
     lists:{safe:live?D.today.safe.map(wrap):[],value:live?D.today.value.map(wrap):[]},rec:plrnRec,th:{safe:plrnSafeTh(),value:PLRN_TH.value},open:PLRN.open,live,loading:false,
     pickText:plrnPick,accent:'#b48cff',esc:s=>String(s==null?'':s).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])),
     intro:'Premium\u2019s picks re-weighed against DraftKings\u2019 own price.'+(live?' \u25cb = lineup not confirmed yet.':'')});

@@ -5081,7 +5081,7 @@ async function syncSeasonSummary(ss) {
     logEvent('info', 'sync', 'season summary → Firebase (' + ss.cumN + ' graded)');
     // The Board's one-read summary: each bet type's record at its own bar, and the bars
     const plain = catsToPlain(ss.cats); delete plain.allLocks;
-    await fsSetDoc('gridline/allTime', { data: JSON.stringify({ t: new Date().toISOString(), season: state.season, cats: plain, bars: catBars() }) });
+    await fsSetDoc('gridline/allTime', { data: JSON.stringify({ t: new Date().toISOString(), season: state.season, cats: plain, bars: catBars(), weeks: ss.weeksWithGames || null }) });
   } catch (e) {
     logEvent('warn', 'sync', 'summary write failed: ' + e.message);
   }
@@ -5099,6 +5099,27 @@ async function loadFirebaseAccuracy(force) {
   }
   state.fsAccuracyLoading = true;
   render();
+  /* Phones read the one summary doc the grading run publishes (through the
+     worker) — not every weekly record, which was ~1.7 MB and hundreds of reads
+     per open. The refresh button still rebuilds it from the weekly records. */
+  if (!force && !GL_RUN) {
+    try {
+      const d = await fsGetDoc('gridline/allTime');
+      const o = d && d.data ? (typeof d.data === 'string' ? JSON.parse(d.data) : d.data) : null;
+      if (o && o.cats) {
+        const agg = {}; let cumHit = 0, cumN = 0;
+        for (const k in o.cats) {
+          if (!CAT_META[k] || CAT_META[k].hide) continue;
+          const c = o.cats[k] || {}; if (!c.n) continue;
+          agg[k] = { hit: c.hit || 0, n: c.n || 0, label: CAT_META[k].label };
+          cumHit += c.hit || 0; cumN += c.n || 0;
+        }
+        state.fsAccuracy = { cats: agg, cumHit, cumN, cumPct: cumN ? 100 * cumHit / cumN : 0, weeks: o.weeks || 0, seasons: 1 };
+        try { localStorage.setItem(FS_ACC_LS, JSON.stringify({ at: Date.now(), v: state.fsAccuracy })); } catch (e) {}
+        state.fsAccuracyLoading = false; render(); return;
+      }
+    } catch (e) {}
+  }
   try {
     const docs = await fsListDocs('accuracy', 300);
     const weekly = docs.filter(d => /_W\d+$/.test(d.id));
@@ -5160,7 +5181,7 @@ function renderFacts(main) {
         '</div>';
     }).join('');
     fsHtml = '<div class="fact-card">' +
-      '<div class="head">All-Time · Synced (Firebase) · <span class="fact-hist-cum">' + fa.cumPct.toFixed(0) + '%</span> (' + fa.cumHit + '/' + fa.cumN + ') · ' + fa.weeks + ' week' + (fa.weeks === 1 ? '' : 's') + (fa.seasons > 1 ? ' · ' + fa.seasons + ' seasons' : '') + '</div>' +
+      '<div class="head">All-Time · Synced (Firebase) · <span class="fact-hist-cum">' + fa.cumPct.toFixed(0) + '%</span> (' + fa.cumHit + '/' + fa.cumN + ') · ' + (fa.weeks ? fa.weeks + ' week' + (fa.weeks === 1 ? '' : 's') : 'this season') + (fa.seasons > 1 ? ' · ' + fa.seasons + ' seasons' : '') + '</div>' +
       (faRows || '<div class="gb-empty">No synced weeks yet — grade a week or run a season scan with sync on.</div>') +
       '<div style="padding:10px 14px"><button class="chip" id="fs-acc-btn" style="width:100%">Refresh synced record</button></div>' +
     '</div>';
@@ -5362,7 +5383,7 @@ function renderFacts(main) {
   const scanBtn = main.querySelector('#season-scan-btn');
   if (scanBtn) scanBtn.addEventListener('click', scanFullSeason);
   const fsBtn = main.querySelector('#fs-acc-btn');
-  if (fsBtn) fsBtn.addEventListener('click', loadFirebaseAccuracy);
+  if (fsBtn) fsBtn.addEventListener('click', () => loadFirebaseAccuracy(true));
   main.querySelectorAll('.chip[data-scancat]').forEach(btn => {
     btn.addEventListener('click', () => {
       state.scanCatFilter = btn.dataset.scancat;
@@ -6126,8 +6147,8 @@ function renderGameBets(main) {
     const locks = all.filter(r => r.grade >= rowTh(r));
     const rate = gbRate(meta.rateKeys);
     const open = !!GB.open[k];
-    // A bet worth making: above this bet type's bar AND the bet type hits the
-    // Super Locks standard. Everything else stays visible but grayed.
+    // header turns green when the bet type is at the Super Locks standard (80%+ over 20+);
+    // picks above the bet line are never grayed — only those below it
     const worth = !!(rate && rate.n >= 20 && rate.pct >= 80);
     html += '<div class="bcard" style="padding:12px 13px">' +
       '<div class="gbhead" data-k="' + k + '" style="cursor:pointer">' +
@@ -6136,7 +6157,7 @@ function renderGameBets(main) {
           (rate ? '<span style="font-size:.66rem;color:' + (worth ? '#3fd97a' : 'rgba(255,255,255,.45)') + '"><b>' + rate.pct + '%</b> · ' + rate.h + '/' + rate.n + '</span>' : '<span style="font-size:.66rem;color:rgba(255,255,255,.4)">no record yet</span>') + '</div>' +
       '</div>';
     if (!open) {
-      if (locks.length) html += locks.map(r => gbRowHtml(r, !worth)).join('');
+      if (locks.length) html += locks.map(r => gbRowHtml(r, false)).join('');
       else html += '<div style="font-size:.66rem;color:rgba(255,255,255,.4);padding:3px 0">Nothing this week</div>';
     } else {
       let lineDrawn = false;
@@ -6147,7 +6168,7 @@ function renderGameBets(main) {
           lineDrawn = true;
           pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.56rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + th + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
         }
-        return pre + gbRowHtml(r, !q || !worth);
+        return pre + gbRowHtml(r, !q);
       }).join('');
       if (!lineDrawn) html += '<div style="font-size:.66rem;color:rgba(255,255,255,.4);padding:3px 0 0">Everyone shown clears the bet line.</div>';
     }
@@ -6574,17 +6595,14 @@ async function initPaywall() {
   // Showcase: top 3 bet categories by all-time synced success rate (min 5 bets)
   (async () => {
     try {
-      const docs = await fsListDocs('accuracy', 300);
-      const weekly = docs.filter(d => /_W\d+$/.test(d.id));
-      if (!weekly.length) return;
+      // one summary doc (through the worker), real bet types only
+      const sd = await fsGetDoc('gridline/allTime');
+      const so = sd && sd.data ? (typeof sd.data === 'string' ? JSON.parse(sd.data) : sd.data) : null;
+      if (!so || !so.cats) return;
       const agg = {};
-      for (const d of weekly) {
-        const cats = d.data.cats || {};
-        for (const k in cats) {
-          if (!agg[k]) agg[k] = { hit: 0, n: 0, label: cats[k].label || k };
-          agg[k].hit += cats[k].hit || 0;
-          agg[k].n += cats[k].n || 0;
-        }
+      for (const k in so.cats) {
+        if (!CAT_META[k] || CAT_META[k].hide) continue;
+        agg[k] = { hit: so.cats[k].hit || 0, n: so.cats[k].n || 0, label: CAT_META[k].label };
       }
       const top3 = Object.values(agg)
         .filter(c => c.n >= 5)
@@ -6850,7 +6868,7 @@ if (new URLSearchParams(location.search).get('cron') === 'dk') {
 setTimeout(() => { loadRemoteDKOdds(); loadRemoteDKStatus(); pullSharedLockCfg().then(ok => { if (ok && state.activeTab === 'facts') render(); }); pullLabCfg().then(ok => { if (ok) render(); }); if (!new URLSearchParams(location.search).get('cron')) loadFirebaseAccuracy(); }, 600);
 </script>
 
-<script src="./learner.js?v=7"></script>
+<script src="./learner.js?v=8"></script>
 <script>window.__APPKEY='nfl';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════
