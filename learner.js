@@ -232,6 +232,7 @@ ENG.sectionHtml = function(o){
     // grayed = below the props bar; above it reads normally, and LOCK also needs the prop type's own record
     const row = (c, lk, above) => '<div style="display:flex;gap:8px;align-items:center;border-top:1px solid rgba(255,255,255,.07);padding:6px 0;font-size:.78rem' + (tab === 'safe' && !above ? ';opacity:.45' : '') + '">' +
         '<span style="flex:1;line-height:1.3"><b>' + esc(c.r.name) + '</b> ' + esc(o.pickText(c)) + '</span>' +
+        '<span style="min-width:36px;text-align:right;font-weight:800;font-variant-numeric:tabular-nums">' + Math.round(100 * c.ch) + '%</span>' +
         '<span style="min-width:44px;text-align:right;font-variant-numeric:tabular-nums">' + ENG.lineTxt(c.price) + '</span>' +
         (tab === 'safe' ? '<span style="min-width:46px;text-align:right">' + (lk ? '<b style="font-size:.64rem;letter-spacing:.08em;color:#08130b;background:var(--green,#39d98a);border-radius:5px;padding:2px 6px">LOCK</b>' : '') + '</span>' : '') +
         '</div>';
@@ -299,18 +300,28 @@ ENG.addPx = function(px, seen, aid, key, kind, it, tip){
 if (typeof module !== 'undefined') module.exports = ENG;
 
 /* The prop itself, from a pick's text: "UNDER 0.5 assists", "Anytime goal", "1+ point". */
+/* A prop's type is its side and stat, whatever the line: "Under assists",
+   "Over points". "1+ hit" is an over (of 0.5). */
 ENG.propType = function(desc){
   const d = String(desc || '').split('\u2192')[0].replace(/\([^)]*\)/g, ' ');
-  let m = d.match(/\b(OVER|UNDER)\s+([\d.]+)\s+([A-Za-z]+)/i);
-  if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2] + ' ' + m[3].toLowerCase();
-  m = d.match(/(anytime goal|1\+ [a-z]+)/i);
-  return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : '';
+  let m = d.match(/\b(OVER|UNDER)\s+(?:[\d.]+\s+)?([A-Za-z]+(?:\s+(?:yds|yards|tds))?)\b/i);
+  if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2].toLowerCase();
+  m = d.match(/\b1\+\s*([A-Za-z]+)/);
+  if (m) { const w = /^[A-Z]{2,}$/.test(m[1]) ? m[1] : m[1].toLowerCase(); return 'Over ' + (/s$/.test(w) ? w : w + 's'); }
+  m = d.match(/anytime goal/i);
+  return m ? 'Anytime goal' : '';
+};
+/* A stored record ({type: {hit, n}}, older ones keyed per line) for one type. */
+ENG.typeRecOf = function(P, t){
+  if (!P || !t) return null; let hit = 0, n = 0;
+  for (const k in P){ if (ENG.propType(k) !== t || !P[k]) continue; hit += P[k].hit || 0; n += P[k].n || 0; }
+  return n ? { pct: Math.round(100 * hit / n), n: n } : null;
 };
 /* Sort key so the same stat sits together, overs and unders of a line side by
    side: [stat, line, side]. "Under 0.5 threes" -> ['threes', 0.5, 1]. */
 ENG.propSortKey = function(t){
-  const m = String(t || '').match(/^(Over|Under)\s+([\d.]+)\s+(.+)$/i);
-  if (m) return [m[3].toLowerCase(), +m[2], /^under/i.test(m[1]) ? 1 : 0];
+  const m = String(t || '').match(/^(Over|Under)\s+(?:([\d.]+)\s+)?(.+)$/i);
+  if (m) return [m[3].toLowerCase(), m[2] ? +m[2] : 0, /^under/i.test(m[1]) ? 1 : 0];
   return [String(t || '').toLowerCase().replace(/^(anytime|1\+)\s+/, ''), -1, 0];
 };
 /* Groups ordered: stats by their strongest pick, then line, then Over/Under. */

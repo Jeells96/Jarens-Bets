@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <script src="./edgefs.js?v=1"></script>
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=8"></script>
+<script src="./learner.js?v=9"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -3165,7 +3165,7 @@ function lrnSectionHtml(ds){
       for (const b of learnedFor(g, lines, ds)){ if (b.safe) lists.safe.push(b.safe); if (b.value) lists.value.push(b.value); }
     }
   }
-  return ENG.sectionHtml({ typeRec: function(t){ const P = CAT_RECORDS && CAT_RECORDS.props; const r = P && P[t]; return r && r.n ? { pct: Math.round(100 * r.hit / r.n), n: r.n } : null; }, L: L && L.models ? L : null, loadingModel: state.lrnLoading, lists: lists, rec: catRate,
+  return ENG.sectionHtml({ typeRec: function(t){ return ENG.typeRecOf(CAT_RECORDS && CAT_RECORDS.props, t); }, L: L && L.models ? L : null, loadingModel: state.lrnLoading, lists: lists, rec: catRate,
     th: { safe: catTh('lrnSafe'), value: catTh('lrnValue') }, open: NB.lrn, live: live,
     loading: !!(state.dkpView && state.dkpView.loading),
     pickText: function(c){ return (c.over ? 'OVER ' : 'UNDER ') + c.r.line + ' ' + LRN.WD[c.r.stat]; },

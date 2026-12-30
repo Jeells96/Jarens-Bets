@@ -1811,7 +1811,7 @@ function cacheKey(url) {
 const _memJSON = new Map();   // scoreboards (small)
 const _tyMemo = {};           // eventId -> team yards from its summary (finished games)
 const _gameMemo = {};         // eventId -> built finished game
-async function cachedJSON(url) {
+async function cachedJSON(url, noKeep) {
   if (_memJSON.has(url)) return _memJSON.get(url);
   const k = cacheKey(url);
   try {
@@ -1821,12 +1821,15 @@ async function cachedJSON(url) {
       if (Date.now() - ts < CACHE_TTL_MS) return data;
     }
   } catch (e) {}
+  // localStorage fills up fast on a phone; IndexedDB keeps the rest
+  if (!noKeep) { const kept = await GLDB.get('j_' + k); if (kept && Date.now() - kept.ts < CACHE_TTL_MS) return kept.data; }
   const data = await fetchJSON(url);
   if (/\/scoreboard\?/.test(url)) _memJSON.set(url, data);
-  try {
-    const s = JSON.stringify({ ts: Date.now(), data });
-    if (s.length < 800_000) localStorage.setItem(k, s);
-  } catch (e) {}
+  if (!noKeep) {
+    let s = null;
+    try { s = JSON.stringify({ ts: Date.now(), data }); if (s.length < 200_000) localStorage.setItem(k, s); else s = null; } catch (e) { s = null; }
+    if (!s) await GLDB.set('j_' + k, { ts: Date.now(), data });
+  }
   return data;
 }
 
@@ -1849,8 +1852,32 @@ function purgeStaleCache() {
 // Fetch a game summary and VERIFY it belongs to the requested event.
 // If a cache/data bug ever serves the wrong game's box score again, we refuse
 // it (returning null) and log loudly instead of silently grading garbage.
-async function fetchSummary(eventId) {
-  const summary = await cachedJSON(ESPN.summary(eventId));
+/* FINISHED GAMES STAY ON THE PHONE. Full box scores are too big for the
+   phone's 5 MB localStorage, so those saves failed quietly and every open
+   downloaded hundreds of them again. A finished game never changes: keep just
+   what the projections use from it (team yards, player lines — a few KB) in
+   IndexedDB, and last season's totals as one entry. */
+const GLDB = (function(){
+  let dbp = null;
+  function db(){ if (!dbp) dbp = new Promise((res, rej) => { try { const r = indexedDB.open('gl_cache', 1); r.onupgradeneeded = () => r.result.createObjectStore('c'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); return dbp; }
+  return {
+    get: async (k) => { try { const d = await db(); return await new Promise(res => { const q = d.transaction('c').objectStore('c').get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; } },
+    set: async (k, v) => { try { const d = await db(); await new Promise(res => { const t = d.transaction('c', 'readwrite'); t.objectStore('c').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch (e) {} },
+  };
+})();
+// a finished game's box score, reduced to what the projections read
+async function boxOf(eventId) {
+  const k = 'box_' + eventId;
+  const kept = await GLDB.get(k);
+  if (kept) return kept;
+  const summary = await fetchSummary(eventId, true);
+  if (!summary) return null;
+  const v = { teamYds: extractTeamYardsFromSummary(summary), players: extractPlayersFromSummary(summary) };
+  if (v.players && v.players.length) await GLDB.set(k, v);
+  return v;
+}
+async function fetchSummary(eventId, noKeep) {
+  const summary = await cachedJSON(ESPN.summary(eventId), noKeep);
   const sid = summary && summary.header && summary.header.id;
   if (sid != null && String(sid) !== String(eventId)) {
     logEvent('err', 'data', 'summary mismatch: asked ' + eventId + ' got ' + sid + ' — discarding');
@@ -2617,7 +2644,17 @@ function extractPlayersFromSummary(summary) {
 // Prior-season aggregate
 // ============================================================================
 async function loadPriorSeasonAggregate(season, progressFn) {
+  // a finished season never changes: keep its totals whole on the phone
+  const keepK = 'prior_v1_' + season;
+  const kept = await GLDB.get(keepK);
+  if (kept && kept.teamSeason) return kept;
+  const out = await loadPriorSeasonAggregateRun(season, progressFn);
+  if (out && out._complete) await GLDB.set(keepK, out);
+  return out;
+}
+async function loadPriorSeasonAggregateRun(season, progressFn) {
   const teamAgg = {};
+  let loadedBoxes = 0;
   const playerAgg = {};
   const events = [];
 
@@ -2661,10 +2698,11 @@ async function loadPriorSeasonAggregate(season, progressFn) {
   await mapLimit(completedEvents, 4, async (ev, idx) => {
     if (idx % 5 === 0) progressFn && progressFn('prior season box scores', (idx + 1) + '/' + completedEvents.length);
     let summary = null;
-    try { summary = await fetchSummary(ev.id); } catch {}
+    try { summary = await boxOf(ev.id); } catch {}
     if (!summary) return;
-    const teamYds = extractTeamYardsFromSummary(summary);
-    const players = extractPlayersFromSummary(summary);
+    loadedBoxes++;
+    const teamYds = summary.teamYds || {};
+    const players = summary.players || [];
 
     const comp = ev.competitions && ev.competitions[0];
     if (!comp) return;
@@ -2736,7 +2774,8 @@ async function loadPriorSeasonAggregate(season, progressFn) {
       games: p.games,
     };
   }
-  return { teamSeason, playerSeason };
+  // complete = a whole regular season, every box score in (only then is it kept)
+  return { teamSeason, playerSeason, _complete: completedEvents.length >= 256 && loadedBoxes >= completedEvents.length };
 }
 
 // ============================================================================
@@ -2859,7 +2898,7 @@ async function loadWeek() {
       await mapLimit(priorEventsWithWeek, 4, async (entry) => {
         const { ev, w } = entry;
         let summary = null;
-        try { summary = await fetchSummary(ev.id); } catch {}
+        try { summary = await boxOf(ev.id); } catch {}
         done++;
         const pct = 48 + Math.round(28 * done / Math.max(1, priorEventsWithWeek.length));
         if (done % 3 === 0) showLoader(pct, 'Prior weeks (box scores)', done + '/' + priorEventsWithWeek.length);
@@ -2872,7 +2911,7 @@ async function loadWeek() {
         const away = cs.find(c => c.homeAway === 'away');
         if (!home || !away) return;
 
-        const teamYds = extractTeamYardsFromSummary(summary);
+        const teamYds = summary.teamYds || {};
         const homeId = home.team.id, awayId = away.team.id;
         const hY = teamYds[homeId], aY = teamYds[awayId];
 
@@ -2892,7 +2931,7 @@ async function loadWeek() {
         fillFor(homeId, hY, aY);
         fillFor(awayId, aY, hY);
 
-        const players = extractPlayersFromSummary(summary);
+        const players = summary.players || [];
         for (const p of players) {
           if (!p.id) continue;
           if (!state.priorPlayer[p.id]) {
@@ -5081,14 +5120,22 @@ async function syncSeasonSummary(ss) {
     logEvent('info', 'sync', 'season summary → Firebase (' + ss.cumN + ' graded)');
     // The Board's one-read summary: each bet type's record at its own bar, and the bars
     const plain = catsToPlain(ss.cats); delete plain.allLocks;
-    await fsSetDoc('gridline/allTime', { data: JSON.stringify({ t: new Date().toISOString(), season: state.season, cats: plain, bars: catBars(), weeks: ss.weeksWithGames || null }) });
+    // every graded pick this season (not just those over the bet line), and each prop type at its bet line
+    const every = {}, props = {};
+    const units = []; for (const w of ((state.seasonScan && state.seasonScan.weeks) || [])) for (const u of (w.units || [])) units.push(u);
+    for (const u of units) {
+      if (!CAT_META[u.cat] || CAT_META[u.cat].hide) continue;
+      const h = unitHit(u), e = every[u.cat] = every[u.cat] || { hit: 0, n: 0 }; e.n++; if (h) e.hit++;
+      if (GL_PROP_CATS.includes(u.cat) && unitQualifies(u)) { const t = ENG.propType(u.desc); if (t) { const a = props[t] = props[t] || { hit: 0, n: 0 }; a.n++; if (h) a.hit++; } }
+    }
+    await fsSetDoc('gridline/allTime', { data: JSON.stringify({ t: new Date().toISOString(), season: state.season, cats: plain, every, props, bars: catBars(), weeks: ss.weeksWithGames || null }) });
   } catch (e) {
     logEvent('warn', 'sync', 'summary write failed: ' + e.message);
   }
 }
 
 // All-time from Firebase: aggregate every accuracy/{season}_W## doc anyone wrote.
-const FS_ACC_LS = 'gl_fs_accuracy_v2', FS_ACC_TTL = 6 * 3600 * 1000;
+const FS_ACC_LS = 'gl_fs_accuracy_v3', FS_ACC_TTL = 3600 * 1000;   // one small doc through the worker
 async function loadFirebaseAccuracy(force) {
   if (state.fsAccuracyLoading) return;
   /* Listing the record collection costs a read per document (hundreds), so
@@ -5114,7 +5161,7 @@ async function loadFirebaseAccuracy(force) {
           agg[k] = { hit: c.hit || 0, n: c.n || 0, label: CAT_META[k].label };
           cumHit += c.hit || 0; cumN += c.n || 0;
         }
-        state.fsAccuracy = { cats: agg, cumHit, cumN, cumPct: cumN ? 100 * cumHit / cumN : 0, weeks: o.weeks || 0, seasons: 1 };
+        state.fsAccuracy = { cats: agg, every: o.every || null, props: o.props || null, cumHit, cumN, cumPct: cumN ? 100 * cumHit / cumN : 0, weeks: o.weeks || 0, seasons: 1 };
         try { localStorage.setItem(FS_ACC_LS, JSON.stringify({ at: Date.now(), v: state.fsAccuracy })); } catch (e) {}
         state.fsAccuracyLoading = false; render(); return;
       }
@@ -5596,8 +5643,10 @@ async function ensureNflLines(games, season, week) {
     await Promise.all(todo.slice(i, i + 4).map(async g => {
       try {
         const k = String(g.id);
+        if (!g.completed && !GL_RUN) { const kept = await GLDB.get('ln_' + k); if (kept && Date.now() - kept.ts < 20 * 60e3) { L[k] = kept.v; return; } }
         L[k] = await fetchNflLines(g.id);
         if (g.completed) { stored[k] = L[k]; added++; }
+        else if (!GL_RUN && L[k]) await GLDB.set('ln_' + k, { ts: Date.now(), v: L[k] });
       } catch (e) {}
     }));
   }
@@ -5817,6 +5866,17 @@ const GB_META = {
   playerRecCnt: { tag: 'RECEPTIONS', what: 'our OVER/UNDER side of DraftKings’ receptions line wins', th: 'dk', rateKeys: ['playerRecCnt'] },
   playerPassTd: { tag: 'PASS TDS', what: 'our OVER/UNDER side of DraftKings’ pass-TD line wins', th: 'dk', rateKeys: ['playerPassTd'] }
 };
+const GL_PROP_CATS = ['dkPassYds', 'dkRushYds', 'dkRecYds', 'playerRecCnt', 'playerPassTd'];
+const GL_GROUP_CATS = ['dkYds', 'playerRecCnt', 'playerPassTd'];   // Bets-tab cards whose rows group by prop type
+if (typeof document !== 'undefined') { const st = document.createElement('style'); st.textContent = '.glmore summary::-webkit-details-marker{display:none}.glmore[open] summary{display:none}'; document.head.appendChild(st); }
+// every graded pick of these bet types this season, over the line or not
+function gbSeason(keys) {
+  const E = state.fsAccuracy && state.fsAccuracy.every;
+  if (!E) return null;
+  let h = 0, n = 0;
+  for (const k of keys) { const c = E[k]; if (c) { h += c.hit || 0; n += c.n || 0; } }
+  return n ? { pct: Math.round(100 * h / n), h, n } : null;
+}
 function gbRate(keys) {
   const cats = state.fsAccuracy && state.fsAccuracy.cats;
   if (!cats) return null;
@@ -6156,7 +6216,25 @@ function renderGameBets(main) {
           '<div style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:' + (worth ? '#ff5d5d' : 'rgba(255,255,255,.45)') + '">' + meta.tag + ' <span style="color:rgba(255,255,255,.35);font-weight:600;font-size:.66rem">' + (open ? '▴' : '▾') + '</span></div>' +
           (rate ? '<span style="font-size:.66rem;color:' + (worth ? '#3fd97a' : 'rgba(255,255,255,.45)') + '"><b>' + rate.pct + '%</b> · ' + rate.h + '/' + rate.n + '</span>' : '<span style="font-size:.66rem;color:rgba(255,255,255,.4)">no record yet</span>') + '</div>' +
       '</div>';
-    if (!open) {
+    if (open) { const sz = gbSeason(meta.rateKeys);
+      html += '<div style="display:flex;justify-content:space-between;font-size:.64rem;color:rgba(255,255,255,.55);margin:-1px 0 3px"><span>Season · every pick</span>' +
+        (sz ? '<span><b style="color:#fff">' + sz.pct + '%</b> · ' + sz.h + '/' + sz.n + '</span>' : '<span>after the next grading run</span>') + '</div>'; }
+    // prop bets: overs and unders of each stat in their own group, each with its record
+    const ptype = r => ENG.propType(String(r.html).replace(/<[^>]*>/g, ''));
+    const grouped = typeof ENG !== 'undefined' && GL_GROUP_CATS.includes(k) && new Set(all.map(ptype).filter(Boolean)).size > 1;
+    if (grouped) {
+      const groups = [], by = {};
+      (open ? all : locks).forEach(r => { const t = ptype(r) || 'Other'; if (!by[t]) { by[t] = { t, rows: [] }; groups.push(by[t]); } by[t].rows.push(r); });
+      ENG.orderGroups(groups, g => Math.max.apply(null, g.rows.map(r => r.grade)));
+      if (!groups.length) html += '<div style="font-size:.66rem;color:rgba(255,255,255,.4);padding:3px 0">Nothing this week</div>';
+      html += groups.map(g => {
+        const tr = ENG.typeRecOf(state.fsAccuracy && state.fsAccuracy.props, g.t);
+        const head = '<div style="display:flex;justify-content:space-between;align-items:baseline;font-size:.68rem;font-weight:800;margin:8px 0 1px"><span>' + escapeHtml(g.t) + '</span>' +
+          (tr ? '<span style="color:' + (tr.n >= 20 && tr.pct >= 80 ? '#3fd97a' : 'rgba(255,255,255,.45)') + '">' + tr.pct + '% · ' + tr.n + '</span>' : '') + '</div>';
+        const body = g.rows.map((r, i) => (i === 5 ? '<details class="glmore"><summary style="list-style:none;cursor:pointer;padding:5px 2px;border-top:1px solid rgba(255,255,255,.07);font-size:.66rem;font-weight:700;color:#ff5d5d">+' + (g.rows.length - 5) + ' more ▾</summary>' : '') + gbRowHtml(r, r.grade < rowTh(r))).join('') + (g.rows.length > 5 ? '</details>' : '');
+        return head + body;
+      }).join('');
+    } else if (!open) {
       if (locks.length) html += locks.map(r => gbRowHtml(r, false)).join('');
       else html += '<div style="font-size:.66rem;color:rgba(255,255,255,.4);padding:3px 0">Nothing this week</div>';
     } else {
@@ -6868,7 +6946,7 @@ if (new URLSearchParams(location.search).get('cron') === 'dk') {
 setTimeout(() => { loadRemoteDKOdds(); loadRemoteDKStatus(); pullSharedLockCfg().then(ok => { if (ok && state.activeTab === 'facts') render(); }); pullLabCfg().then(ok => { if (ok) render(); }); if (!new URLSearchParams(location.search).get('cron')) loadFirebaseAccuracy(); }, 600);
 </script>
 
-<script src="./learner.js?v=8"></script>
+<script src="./learner.js?v=9"></script>
 <script>window.__APPKEY='nfl';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════

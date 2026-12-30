@@ -525,7 +525,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-30d';
+var BOARD_BUILD = '2026-12-30e';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -4438,17 +4438,21 @@ function slPickKey(d){
 }
 /* A learned prop shows its own prop type's record ("Under 0.5 points 81%")
    when the app's summary carries one; otherwise the whole props record. */
+/* side + stat, whatever the line ("Under assists"); same rule as learner.js */
 function slPropType(desc){
   var d = String(desc || '').split('\u2192')[0].replace(/\([^)]*\)/g, ' ');
-  var m = d.match(/\b(OVER|UNDER)\s+([\d.]+)\s+([A-Za-z]+)/i);
-  if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2] + ' ' + m[3].toLowerCase();
-  m = d.match(/(anytime goal|1\+ [a-z]+)/i);
-  return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() : '';
+  var m = d.match(/\b(OVER|UNDER)\s+(?:[\d.]+\s+)?([A-Za-z]+(?:\s+(?:yds|yards|tds))?)\b/i);
+  if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + ' ' + m[2].toLowerCase();
+  m = d.match(/\b1\+\s*([A-Za-z]+)/);
+  if (m) { var w = /^[A-Z]{2,}$/.test(m[1]) ? m[1] : m[1].toLowerCase(); return 'Over ' + (/s$/.test(w) ? w : w + 's'); }
+  return /anytime goal/i.test(d) ? 'Anytime goal' : '';
 }
 function slPropRec(lock, sum){
   if (!/^lrn/.test(lock.key)) return lock;
   lock.ptype = slPropType(lock.desc);
-  var r = sum && sum.props && lock.ptype && sum.props[lock.ptype];
+  // the type's record, summed over older per-line keys too
+  var r = null;
+  if (sum && sum.props && lock.ptype) for (var pk in sum.props){ var x = sum.props[pk]; if (!x || slPropType(pk) !== lock.ptype) continue; r = r || { hit: 0, n: 0 }; r.hit += x.hit || 0; r.n += x.n || 0; }
   if (r && r.n){ lock.catPct = Math.round(100 * r.hit / r.n); lock.catN = r.n; lock.ownRec = true;
     if (r.n >= SL_MIN_N && lock.catPct < 80) return null; }   // a prop type with its own record must clear 80% on it
   return lock;
@@ -4647,8 +4651,8 @@ async function refreshSuperLocks(force){
     /* prop cards of the same stat sit together, overs next to unders: keep each
        app's prop cards in one run, ordered by stat, line, then side */
     (function(){
-      var pk = function(c){ var t = String(c.cat).replace(/^Props \u00b7 /, ''); var m = t.match(/^(Over|Under)\s+([\d.]+)\s+(.+)$/i);
-        return m ? [m[3].toLowerCase(), +m[2], /^under/i.test(m[1]) ? 1 : 0] : [t.toLowerCase().replace(/^(anytime|1\+)\s+/, ''), -1, 0]; };
+      var pk = function(c){ var t = String(c.cat).replace(/^Props \u00b7 /, ''); var m = t.match(/^(Over|Under)\s+(?:([\d.]+)\s+)?(.+)$/i);
+        return m ? [m[3].toLowerCase(), m[2] ? +m[2] : 0, /^under/i.test(m[1]) ? 1 : 0] : [t.toLowerCase().replace(/^(anytime|1\+)\s+/, ''), -1, 0]; };
       var out = [], done = {};
       cats.forEach(function(c){
         if (!c.prop){ out.push(c); return; }

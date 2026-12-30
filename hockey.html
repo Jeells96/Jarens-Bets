@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <script src="./edgefs.js?v=1"></script>
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=8"></script>
+<script src="./learner.js?v=9"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -755,7 +755,7 @@ function lrnSectionHtml(ds){
   const live = ds === todayPT(), v = state.dkpView, linesById = (v && v.date === ds) ? v.games : {};
   if (live && !(v && v.date === ds)) loadDkpView();
   const pk = live ? learnedTonight(ds, linesById) : [];
-  return ENG.sectionHtml({ typeRec: function(t){ const P = state.propsRec; const r = P && P[t]; return r && r.n ? { pct: Math.round(100 * r.hit / r.n), n: r.n } : null; }, L: state.learner, title: 'PLAYER PROPS', words: NLRN_WORDS, kindWords: NLRN_KIND_WORDS, loadingModel: state.lrnLoading,
+  return ENG.sectionHtml({ typeRec: function(t){ return ENG.typeRecOf(state.propsRec, t); }, L: state.learner, title: 'PLAYER PROPS', words: NLRN_WORDS, kindWords: NLRN_KIND_WORDS, loadingModel: state.lrnLoading,
     lists: { safe: pk.map(function(b){ return b.safe; }).filter(Boolean), value: pk.map(function(b){ return b.value; }).filter(Boolean) },
     rec: catRate, th: { safe: catTh('lrnSafe'), value: catTh('lrnValue') }, open: HB.lrnOpen = HB.lrnOpen || {}, live: live, loading: live && !(v && v.date === ds),
     pickText: nlrnPick, accent: '#b48cff', esc: esc, intro: 'Goals, points and assists against DraftKings\u2019 own pre-game price.' });

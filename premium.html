@@ -17,7 +17,7 @@
 <title>Diamond IQ Premium v3.3</title>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
-<script src="./learner.js?v=8"></script>
+<script src="./learner.js?v=9"></script>
 <style>
 :root{
   --bg:#0B0E14; --card:#131824; --card2:#1A2130; --bdr:#232B3D;
@@ -3569,7 +3569,7 @@ function plrnRec(cat){
 /* Each prop type's own record at the props bar (graded picks carry their type). */
 function plrnTypeRec(t){
   const G=(PLRN.doc&&PLRN.doc.gradedArr)||[],th=plrnSafeTh();
-  const s=G.filter(g=>g[1]==='s'&&g[2]>=th&&g[5]===t);if(!s.length)return null;
+  const s=G.filter(g=>g[1]==='s'&&g[2]>=th&&g[5]&&ENG.propType(g[5])===t);if(!s.length)return null;
   return {pct:Math.round(100*s.filter(g=>g[3]).length/s.length),n:s.length};
 }
 function plrnHtml(dShown){
