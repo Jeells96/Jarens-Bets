@@ -1869,7 +1869,11 @@ const GLDB = (function(){
 async function boxOf(eventId) {
   const k = 'box_' + eventId;
   const kept = await GLDB.get(k);
-  if (kept) return kept;
+  if (kept) {   // positions known now win over what was inferred when the game was kept
+    const pm = state.positionById || {};
+    for (const p of (kept.players || [])) if (p.id && pm[String(p.id)]) p.position = pm[String(p.id)];
+    return kept;
+  }
   const summary = await fetchSummary(eventId, true);
   if (!summary) return null;
   const v = { teamYds: extractTeamYardsFromSummary(summary), players: extractPlayersFromSummary(summary) };
