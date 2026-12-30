@@ -9,6 +9,9 @@ concurrency:
   group: grade-nfl
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 jobs:
   grade:
     runs-on: ubuntu-latest
@@ -31,6 +34,14 @@ jobs:
           restore-keys: fscache-${{ github.workflow }}-
       - name: Grade Gridline
         run: node grade_cron.js nfl
+      - name: Publish the season-so-far file
+        if: always()
+        run: |
+          [ -f data/nfl_base.json ] || exit 0
+          git add data/nfl_base.json
+          git diff --cached --quiet && { echo "unchanged"; exit 0; }
+          git -c user.name="gridline-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Gridline: season-so-far file"
+          for i in 1 2 3; do git pull --rebase -q origin main && git push -q origin HEAD:main && break; sleep 5; done
       - name: Save Firestore cache
         if: always()
         uses: actions/cache/save@v4

@@ -2785,6 +2785,36 @@ async function loadPriorSeasonAggregateRun(season, progressFn) {
 // ============================================================================
 // Main load
 // ============================================================================
+/* THE SEASON SO FAR, IN ONE FILE. Everything before this week (this season's
+   box scores, last season's totals) never changes once played, and building
+   it from ESPN is 600+ requests. The grading run (every 6 h) already builds
+   it, so it saves it as data/nfl_base.json on the site; a phone downloads that
+   one file (no Firebase reads) and pulls only this week's games live. */
+let _glBaseMiss = 0;
+async function glBasePack(season, week) {
+  if (GL_RUN || week <= 1) return null;
+  const k = 'base_' + season + '_' + week;
+  const kept = await GLDB.get(k);
+  if (kept && kept.priorWeeks) return kept;
+  try {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 10000);
+    const res = await fetch('./data/nfl_base.json?w=' + season + '_' + week, { cache: 'no-cache', signal: ctl.signal });
+    clearTimeout(to);
+    if (!res.ok) return null;
+    const pk = await res.json();
+    if (!pk || pk.season !== season || pk.week !== week || !pk.priorWeeks || !pk.priorPlayer) return null;
+    await GLDB.set(k, pk);
+    return pk;
+  } catch (e) { return null; }
+}
+function glBaseBuild() {
+  // rows in week order so the file only changes when the data does
+  const byWeek = (a, b) => (a.week - b.week) || String(a.eventId || '').localeCompare(String(b.eventId || ''));
+  const pw = {}, pp = {};
+  Object.keys(state.priorWeeks || {}).sort().forEach(t => { pw[t] = state.priorWeeks[t].slice().sort(byWeek); });
+  Object.keys(state.priorPlayer || {}).sort().forEach(id => { const p = state.priorPlayer[id]; pp[id] = Object.assign({}, p, { rows: p.rows.slice().sort(byWeek) }); });
+  return { v: 1, season: state.season, week: state.week, priorWeeks: pw, priorPlayer: pp, priorSeason: state.priorSeason || {}, priorPlayerSeason: state.priorPlayerSeason || {} };
+}
 async function loadWeek() {
   if (state.loading) return;
   state.loading = true;
@@ -2849,7 +2879,13 @@ async function loadWeek() {
 
     state.priorWeeks = {};
     state.priorPlayer = {};
-    if (state.week > 1) {
+    _glBaseMiss = 0;
+    const pack = await glBasePack(state.season, state.week);
+    if (pack) {
+      state.priorWeeks = pack.priorWeeks; state.priorPlayer = pack.priorPlayer;
+      state.priorSeason = pack.priorSeason; state.priorPlayerSeason = pack.priorPlayerSeason;
+    }
+    if (!pack && state.week > 1) {
       const priorWeekNums = [];
       for (let w = 1; w < state.week; w++) priorWeekNums.push(w);
 
@@ -2903,6 +2939,7 @@ async function loadWeek() {
         const { ev, w } = entry;
         let summary = null;
         try { summary = await boxOf(ev.id); } catch {}
+        if (!summary) _glBaseMiss++;
         done++;
         const pct = 48 + Math.round(28 * done / Math.max(1, priorEventsWithWeek.length));
         if (done % 3 === 0) showLoader(pct, 'Prior weeks (box scores)', done + '/' + priorEventsWithWeek.length);
@@ -2957,17 +2994,23 @@ async function loadWeek() {
       });
     }
 
-    showLoader(78, 'Loading prior season', String(state.season - 1));
-    try {
-      const ps = await loadPriorSeasonAggregate(state.season - 1, (msg, det) => {
-        showLoader(78, msg, det);
-      });
-      state.priorSeason = ps.teamSeason;
-      state.priorPlayerSeason = ps.playerSeason;
-    } catch (e) {
-      console.warn('prior season load failed', e);
-      state.priorSeason = {};
-      state.priorPlayerSeason = {};
+    if (!pack) {
+      showLoader(78, 'Loading prior season', String(state.season - 1));
+      try {
+        const ps = await loadPriorSeasonAggregate(state.season - 1, (msg, det) => {
+          showLoader(78, msg, det);
+        });
+        state.priorSeason = ps.teamSeason;
+        state.priorPlayerSeason = ps.playerSeason;
+        if (!ps._complete) _glBaseMiss++;
+      } catch (e) {
+        console.warn('prior season load failed', e);
+        state.priorSeason = {};
+        state.priorPlayerSeason = {};
+        _glBaseMiss++;
+      }
+      // the grading run hands a complete build to the site (grade_cron.js saves it)
+      if (GL_RUN && state.week > 1 && !_glBaseMiss) { try { window.__glBase = glBaseBuild(); } catch (e) {} }
     }
 
     showLoader(95, 'Computing projections', '');
@@ -5601,12 +5644,16 @@ function dkPreGame(it, tip){
   return isFinite(line) ? { line: line, am: isFinite(am) ? am : null, after: after } : null;
 }
 async function fetchNflLines(eid) {
-  const tip = await espnTipTime('football/leagues/nfl', eid);
   const base = 'https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/events/' + eid + '/competitions/' + eid + '/odds';
+  // kick-off time, game lines and the first page of props all at once
+  const tipP = espnTipTime('football/leagues/nfl', eid);
+  const gameP = fetch(base, { cache: 'no-store' }).catch(() => null);
+  const firstP = fetch(base + '/100/propBets?limit=1000&page=1', { cache: 'no-store' });
+  const tip = await tipP;
   const out = { players: {}, team: {} };
   const idOf = ref => (String((ref && ref.$ref) || '').match(/\/(?:athletes|teams)\/(\d+)/) || [])[1];
   for (let page = 1; page <= 3; page++) {
-    const r = await fetch(base + '/100/propBets?limit=1000&page=' + page, { cache: 'no-store' });
+    const r = page === 1 ? await firstP : await fetch(base + '/100/propBets?limit=1000&page=' + page, { cache: 'no-store' });
     if (r.status === 404) break;
     if (!r.ok) throw new Error('ESPN props HTTP ' + r.status);
     const j = await r.json();
@@ -5620,8 +5667,8 @@ async function fetchNflLines(eid) {
     if (!(j.pageCount > page)) break;
   }
   try {
-    const r = await fetch(base, { cache: 'no-store' });
-    if (r.ok) {
+    const r = await gameP;
+    if (r && r.ok) {
       const it = ((await r.json()).items || []).find(x => x.provider && String(x.provider.id) === '100');
       if (it) {
         if (it.overUnder != null && isFinite(+it.overUnder)) out.total = +it.overUnder;
@@ -5643,8 +5690,9 @@ async function ensureNflLines(games, season, week) {
   const todo = [];
   for (const g of need) { const k = String(g.id); if (g.completed && stored[k] !== undefined) L[k] = stored[k]; else todo.push(g); }
   let added = 0;
-  for (let i = 0; i < todo.length; i += 4) {
-    await Promise.all(todo.slice(i, i + 4).map(async g => {
+  const step = GL_RUN ? 4 : 16;   // a phone asks for the whole slate at once
+  for (let i = 0; i < todo.length; i += step) {
+    await Promise.all(todo.slice(i, i + step).map(async g => {
       try {
         const k = String(g.id);
         if (!g.completed && !GL_RUN) { const kept = await GLDB.get('ln_' + k); if (kept && Date.now() - kept.ts < 20 * 60e3) { L[k] = kept.v; return; } }

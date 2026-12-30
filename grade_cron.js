@@ -71,6 +71,15 @@ const APPS = key ? (key === 'notify' ? [ALL.notify] : [ALL[key], ALL.notify]) : 
       } else {
         console.log('    OK in ' + mins + ' min: ' + status);
       }
+      // Gridline: the season so far as one file on the site (see glBasePack in nfl.html)
+      if (app.file === 'nfl.html' && done) {
+        const pack = await page.evaluate(() => window.__glBase ? JSON.stringify(window.__glBase) : null).catch(() => null);
+        if (pack) {
+          require('fs').mkdirSync('data', { recursive: true });
+          require('fs').writeFileSync('data/nfl_base.json', pack);
+          console.log('    season-so-far file: ' + (pack.length / 1e6).toFixed(2) + ' MB');
+        } else console.log('    season-so-far file: not complete this run, left as is');
+      }
     } catch (e) {
       failures++;
       console.log('    FAILED to load: ' + e.message);
