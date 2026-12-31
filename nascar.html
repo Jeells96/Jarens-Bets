@@ -972,12 +972,6 @@ function renderBets(){
     '<div style="font-size:10.5px;font-weight:800;letter-spacing:.2em;color:var(--speed);text-transform:uppercase">' + (past ? 'Past race' : 'Race week') + ' · ' + trackLabel(up.trackType) + '</div>' +
     '<div style="font-weight:900;font-size:23px;letter-spacing:-.01em;margin:3px 0 1px">' + raceJumpHtml(esc(hdrName)) + '</div>' +
     '<div class="small dim">' + esc(raceDate) + (hdrSub ? ' · ' + hdrSub : '') + '</div>' +
-    '<div class="small dim" style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:11px;border-top:1px solid var(--hair2);padding-top:9px">' +
-      '<span><b style="color:var(--lock)">##</b> = confidence grade</span>' +
-      '<span>ranked by real success rate</span>' +
-      '<span>tap a <b style="color:var(--tx)">name</b> — why</span>' +
-      '<span>tap a <b style="color:var(--tx)">card</b> — bet line</span>' +
-    '</div>' +
     '<div style="display:flex;gap:8px;margin-top:10px">' +
       '<button class="betsnav" data-n="-1" style="' + navBtn + '">‹ prev race</button>' +
       (past ? '<button class="betsnav" data-n="0" style="' + navBtn + ';border-color:rgba(255,77,79,.5);color:var(--speed);font-weight:800">this week</button>' : '') +

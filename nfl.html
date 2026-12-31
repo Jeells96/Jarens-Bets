@@ -5650,7 +5650,8 @@ async function fetchNflLines(eid) {
   const gameP = fetch(base, { cache: 'no-store' }).catch(() => null);
   const firstP = fetch(base + '/100/propBets?limit=1000&page=1', { cache: 'no-store' });
   const tip = await tipP;
-  const out = { players: {}, team: {} };
+  const out = { players: {}, team: {}, v: 2 }, tt = {};
+  let homeId = null;
   const idOf = ref => (String((ref && ref.$ref) || '').match(/\/(?:athletes|teams)\/(\d+)/) || [])[1];
   for (let page = 1; page <= 3; page++) {
     const r = page === 1 ? await firstP : await fetch(base + '/100/propBets?limit=1000&page=' + page, { cache: 'no-store' });
@@ -5662,7 +5663,18 @@ async function fetchNflLines(eid) {
       const pg = dkPreGame(it, tip), v = pg ? pg.line : NaN;
       if (!isFinite(v)) continue;
       if (NFL_PROP_TYPES[t] && it.athlete) { const id = idOf(it.athlete); if (id) (out.players[id] = out.players[id] || {})[NFL_PROP_TYPES[t]] = v; }
-      else if (t === 'Team Total Points' && it.team) { const id = idOf(it.team); if (id) out.team[id] = v; }
+      else if (t === 'Team Total Points' && it.team) {
+        /* DraftKings lists ~40 alternate team totals per team (8.5 ... 30.5) with
+           no prices; keeping the last one graded bets against a random line.
+           Every item carries the main line as its opening number; before
+           kick-off the main line is the one nearest the game's own total and
+           spread (worked out below). */
+        const id = idOf(it.team); if (!id) continue;
+        const e = tt[id] = tt[id] || { open: null, cur: [], late: false };
+        const o = it.open && it.open.target ? +it.open.target.value : NaN; if (isFinite(o)) e.open = o;
+        const c = it.current && it.current.target ? +it.current.target.value : NaN; if (isFinite(c)) e.cur.push(c);
+        if (pg && pg.after) e.late = true;
+      }
     }
     if (!(j.pageCount > page)) break;
   }
@@ -5673,9 +5685,19 @@ async function fetchNflLines(eid) {
       if (it) {
         if (it.overUnder != null && isFinite(+it.overUnder)) out.total = +it.overUnder;
         if (it.spread != null && isFinite(+it.spread)) out.spreadHome = +it.spread;   // home team's number
+        homeId = idOf(it.homeTeamOdds && it.homeTeamOdds.team) || null;
       }
     }
   } catch (e) {}
+  for (const id in tt) {
+    const e = tt[id]; let v = e.open;
+    if (!e.late && e.cur.length && out.total != null && out.spreadHome != null && homeId) {
+      const home = (out.total - out.spreadHome) / 2, want = String(id) === String(homeId) ? home : out.total - home;
+      const d = x => Math.abs(x - want) + (e.open != null ? Math.abs(x - e.open) * 1e-3 : 0);   // ties go to the line nearest DK's opening main line
+      v = e.cur.reduce((b, x) => d(x) < d(b) ? x : b, e.cur[0]);
+    }
+    if (v != null && isFinite(v)) out.team[id] = v;
+  }
   return out;
 }
 /* Lines for a set of games: a finished week's are stored once in Firebase and
@@ -5688,7 +5710,8 @@ async function ensureNflLines(games, season, week) {
   let stored = {};
   try { const d = await fsGetDoc(docPath); if (d && d.games) stored = typeof d.games === 'string' ? JSON.parse(d.games) : d.games; } catch (e) {}
   const todo = [];
-  for (const g of need) { const k = String(g.id); if (g.completed && stored[k] !== undefined) L[k] = stored[k]; else todo.push(g); }
+  // v2 = team totals read as the main line (older entries could hold a random alternate): re-read those once
+  for (const g of need) { const k = String(g.id); if (g.completed && (stored[k] === null || (stored[k] && stored[k].v === 2))) L[k] = stored[k]; else todo.push(g); }
   let added = 0;
   const step = GL_RUN ? 4 : 16;   // a phone asks for the whole slate at once
   for (let i = 0; i < todo.length; i += step) {
@@ -6181,13 +6204,7 @@ function renderGameBets(main) {
   let html = '<div class="bcard" style="padding:15px 16px 12px;border-color:rgba(255,93,93,.35)">' +
     '<div style="font-size:.62rem;font-weight:800;letter-spacing:.2em;color:#ff5d5d;text-transform:uppercase">Game week · NFL</div>' +
     '<div style="font-weight:900;font-size:1.35rem;letter-spacing:-.01em;margin:3px 0 1px">' + weekJumpHtml(state.season + ' · Week ' + state.week) + '</div>' +
-    '<div style="font-size:.72rem;color:rgba(255,255,255,.5)">Gridline · every pick graded walk-forward</div>' +
-    '<div style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:11px;border-top:1px solid rgba(255,255,255,.09);padding-top:9px;font-size:.68rem;color:rgba(255,255,255,.5)">' +
-      '<span><b style="color:#ff5d5d">##</b> = confidence grade</span>' +
-      '<span>ranked by real success rate</span>' +
-      '<span>tap a <b style="color:#fff">name</b> — why</span>' +
-      '<span>tap a <b style="color:#fff">card</b> — bet line</span>' +
-    '</div>' + gbNavHtml() + '</div><!--MYB-->';
+    '<div style="font-size:.72rem;color:rgba(255,255,255,.5)">Gridline · every pick graded walk-forward</div>' + gbNavHtml() + '</div><!--MYB-->';
   /* The page is drawn before anything is loaded and stays drawn all the way
      through, so there is never a moment where Gridline looks like an empty
      app. Whatever state we're in gets said in a card of its own. */

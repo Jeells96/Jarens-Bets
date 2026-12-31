@@ -1269,12 +1269,6 @@ function renderBets(){
     '<div style="font-size:.62rem;font-weight:800;letter-spacing:.2em;color:#ff5d5d;text-transform:uppercase">' + kick + '</div>' +
     '<div style="font-weight:900;font-size:1.35rem;letter-spacing:-.01em;margin:3px 0 1px">' + jumpHtml(ds, 'hbjump', addDays(todayPT(), -370), addDays(todayPT(), 1), pretty) + '</div>' +
     '<div class="small dim">Icing · every pick graded walk-forward</div>' +
-    '<div style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:11px;border-top:1px solid rgba(255,255,255,.09);padding-top:9px" class="small dim">' +
-      '<span><b style="color:#ff5d5d">##</b> = confidence grade</span>' +
-      '<span>ranked by real success rate</span>' +
-      '<span>tap a <b style="color:var(--text,#e8edf4)">name</b> — why</span>' +
-      '<span>tap a <b style="color:var(--text,#e8edf4)">card</b> — bet line</span>' +
-    '</div>' +
     '<div style="display:flex;gap:8px;margin-top:10px">' +
       '<button class="hbnav" data-n="-1" style="' + btn + '">‹ prev day</button>' +
       (ds !== today ? '<button class="hbnav" data-n="0" style="' + btn + ';border-color:rgba(255,93,93,.5);color:#ff5d5d;font-weight:800">today</button>' : '') +
@@ -1294,7 +1288,7 @@ function renderBets(){
     el.querySelectorAll('.hbname').forEach(function(nm){ nm.addEventListener('click', function(e){ e.stopPropagation(); const tok = nm.getAttribute('data-tok'); HB.why = HB.why === tok ? null : tok; renderBets(); }); });
   };
   if (!state.slate || state.slate.date !== ds){
-    el.innerHTML = h.replace('<!--MYB-->', mybStripHtml()) + '<div class="card muted small">' + (state.slateDate === ds ? 'Loading the slate… <span class="spin"></span>' : 'Use the arrows above to load this slate.') + '</div>';
+    el.innerHTML = h.replace('<!--MYB-->', mybStripHtml()) + '<div class="card muted small">' + ((state.slateDate === ds || !state.slateDate) ? 'Loading the slate… <span class="spin"></span>' : 'Use the arrows above to load this slate.') + '</div>';
     wire(); return;
   }
   if (!state.slate.games.length){
@@ -1391,6 +1385,8 @@ async function buildFactsBackground(){
   try {
     const msg = t => { const m = $id('factsMsg'); if (m) m.innerHTML = esc(t) + ' <span class="spin"></span>'; };
     await seedFromFB(msg);
+    // a phone without history yet: tonight's slate the moment the history is in
+    if (!state.slateDate && allRecDates().length > 50) loadSlate(todayPT());
     if (!allRecDates().length){
       const m = $id('factsMsg');
       if (m) m.textContent = 'No season history in the cloud yet — the grading autopilot builds it (runs every 2h), or leave this open to build from ESPN here.';

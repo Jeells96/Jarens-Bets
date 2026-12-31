@@ -3379,12 +3379,6 @@ function renderBets(){
     '<div style="font-size:.62rem;font-weight:800;letter-spacing:.2em;color:#ff5d5d;text-transform:uppercase">' + kick + '</div>' +
     '<div style="font-weight:900;font-size:1.35rem;letter-spacing:-.01em;margin:3px 0 1px">' + jumpHtml(ds, 'nbjump', addDays(todayPT(), -370), addDays(todayPT(), 1), pretty) + '</div>' +
     '<div class="small muted">The Key · every pick graded walk-forward</div>' +
-    '<div style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:11px;border-top:1px solid rgba(255,255,255,.09);padding-top:9px" class="small muted">' +
-      '<span><b style="color:#ff5d5d">##</b> = confidence grade</span>' +
-      '<span>ranked by real success rate</span>' +
-      '<span>tap a <b style="color:var(--text,#fff)">name</b> — why</span>' +
-      '<span>tap a <b style="color:var(--text,#fff)">card</b> — bet line</span>' +
-    '</div>' +
     '<div style="display:flex;gap:8px;margin-top:10px">' +
       '<button class="nbnav" data-n="-1" style="' + btn + '">‹ prev day</button>' +
       (ds !== today ? '<button class="nbnav" data-n="0" style="' + btn + ';border-color:rgba(255,93,93,.5);color:#ff5d5d;font-weight:800">today</button>' : '') +
@@ -3958,7 +3952,7 @@ function boot(){
     return;
   }
   document.getElementById('verBadge').textContent = 'v' + APP.version;
-  document.getElementById('fbPill').textContent = fbReady() ? 'FB: ' + FB.projectId : 'Firebase: not set';
+  { const fp = document.getElementById('fbPill'); fp.style.display = 'none'; }   // the database name meant nothing to members (the version shows by the title)
   purgeStaleCache(); // quota hygiene only — no data fetches on boot
   state.settings = loadSettings();
   // League-wide lock config from the Board overrides device settings on open.
