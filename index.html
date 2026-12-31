@@ -525,7 +525,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-30e';
+var BOARD_BUILD = '2026-12-31a';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -4229,9 +4229,35 @@ function slQualified(agg){
   return q;
 }
 function slTodayPT(){ return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); }
+/* A graded day never changes, so Diamond IQ Premium's history stays on the
+   phone: a full listing once a week (it was 4 pages and ~10 s on every open),
+   otherwise only the last few days are re-read, through the worker. */
+async function listAllDocsKept(cfg, coll){
+  var kk = 'list_' + cfg.p + '_' + coll, kept = null;
+  try { kept = await KV.get(kk); } catch (e) {}
+  if (kept && kept.docs && kept.docs.length){
+    // once a week the whole list is re-read, in the background, never in the way
+    if (Date.now() - kept.at > 7 * 864e5 && !listAllDocsKept._bg){ listAllDocsKept._bg = 1;
+      listAllDocs(cfg, coll).then(function(all){ if (all.length) KV.set(kk, { at: Date.now(), docs: all }); }).catch(function(){}); }
+    var ids = kept.docs.map(function(d){ return d.id; }).filter(function(id){ return /^\d{4}-\d{2}-\d{2}$/.test(id); }).sort();
+    var today = slTodayPT(), from = ids.length ? slAddDays(ids[ids.length - 1], -3) : today;
+    if (slAddDays(from, 14) < today) from = slAddDays(today, -14);
+    var dates = []; for (var d = from; d <= today; d = slAddDays(d, 1)) dates.push(d);
+    var got = await Promise.all(dates.map(function(id){ return fsGetRaw(cfg, coll + '/' + id).then(function(raw){ return { id: id, raw: raw }; }); }));
+    var by = {}; kept.docs.forEach(function(x){ by[x.id] = x; });
+    got.forEach(function(g){ if (g.raw && g.raw.fields) by[g.id] = { id: g.id, data: fsFields(g.raw.fields) }; });
+    var docs = Object.keys(by).sort().map(function(k){ return by[k]; });
+    KV.set(kk, { at: kept.at, docs: docs });
+    return docs;
+  }
+  var all = await listAllDocs(cfg, coll);
+  if (all.length) KV.set(kk, { at: Date.now(), docs: all });
+  else if (kept && kept.docs) return kept.docs;   // read failed: last good copy
+  return all;
+}
 async function slEnsure(key, coll, cfg, unitsField){
   if (PREVIEW_CACHE[key]) return PREVIEW_CACHE[key];
-  var docs = await listAllDocs(cfg, coll);
+  var docs = key === 'prem' ? await listAllDocsKept(cfg, coll) : await listAllDocs(cfg, coll);
   if (!unitsField){ PREVIEW_CACHE[key] = docs; return docs; }
   var units = [];
   docs.forEach(function(d){
@@ -4242,17 +4268,18 @@ async function slEnsure(key, coll, cfg, unitsField){
   return PREVIEW_CACHE[key];
 }
 async function slConfigs(){
-  var premRaw = await fsGetRaw(ADMIN, 'fable_settings/config');
+  // all the lock settings at once (they used to be read one after another)
+  var premP = fsGetRaw(ADMIN, 'fable_settings/config');
+  var jP = function(path){ return fsGetRaw(NFLP, path).then(function(raw){
+    if (raw && raw.fields && raw.fields.data && raw.fields.data.stringValue){ try { return JSON.parse(raw.fields.data.stringValue); } catch (e) {} }
+    return null; }); };
+  var nbaP = jP('nba/lockcfg'), iceP = jP('nhl/lockcfg'), nascarP = jP('nascar/lockcfg'), nflP = fsGetRaw(NFLP, 'accuracy/config_locks');
+  var premRaw = await premP;
   var premCfgRaw = premRaw ? fsFields(premRaw.fields || {}) : null;
   var PREM_DEF = { lock: 0.78, hrLock: 0.10, gmLock: 0, kbLock: 0.75, bbbLock: 0.45, kEdge: 0.45, bbEdge: 0.25, tbEdge: 0.45, gtEdge: 0.6, phEdge: 0.9, grEdge: 0.75 };
   var prem = {}; Object.keys(PREM_DEF).forEach(function(k){ prem[k] = (premCfgRaw && typeof premCfgRaw[k] === 'number') ? premCfgRaw[k] : PREM_DEF[k]; });
-  var readJson = async function(path){
-    var raw = await fsGetRaw(NFLP, path);
-    if (raw && raw.fields && raw.fields.data && raw.fields.data.stringValue){ try { return JSON.parse(raw.fields.data.stringValue); } catch (e) {} }
-    return null;
-  };
-  var nbaCfg = await readJson('nba/lockcfg'), iceCfg = await readJson('nhl/lockcfg'), nascarCfg = await readJson('nascar/lockcfg');
-  var nflRaw = await fsGetRaw(NFLP, 'accuracy/config_locks');
+  var nbaCfg = await nbaP, iceCfg = await iceP, nascarCfg = await nascarP;
+  var nflRaw = await nflP;
   var nflCfg = nflRaw ? fsFields(nflRaw.fields || {}) : null;
   return {
     prem: prem,
@@ -4295,6 +4322,7 @@ async function slPremiumLane(cfgs){
      the lock. Super Locks has to use that same number or the two lists disagree
      — which is exactly how picks went missing here. Same doc, same math. */
   var labCfg = null;
+  var todayRawP = fsGetRaw(ADMIN, 'fable_hits/' + (SL_DATE || slTodayPT()));   // read alongside, not after
   try { labCfg = fsDoc(await fsGetRaw(ADMIN, 'fable_settings/lab_cfg')); } catch (e) {}
   var calApply = function(map, g){
     if (!map || !map.bins) return g;
@@ -4307,7 +4335,7 @@ async function slPremiumLane(cfgs){
   var p1of = function(r){ return r && r.prob != null ? r.prob : (r && r.exp != null ? 1 - Math.exp(-r.exp) : null); };
   var L = { hits: 'BATTER HITS', hr: 'HOME RUNS', gm: 'GAME', kB: 'BATTER K', bbB: 'BATTER BB', kP: 'PITCHER K', bbP: 'PITCHER BB', tb: 'TOTAL BASES', gmT: 'GAME TOTALS', phA: 'PITCHER HITS', gmR: 'RUN LINE' };
   var today = SL_DATE || slTodayPT();
-  var raw = await fsGetRaw(ADMIN, 'fable_hits/' + today);
+  var raw = await todayRawP;
   var day = raw ? fsFields(raw.fields || {}) : null;
   var locks = [];
   if (day){
@@ -4577,6 +4605,8 @@ async function refreshSuperLocks(force){
   // Every open pulls the freshest data: show the last result instantly (if any)
   // with an updating note, drop the caches, and re-read everything live.
   delete PREVIEW_CACHE.prem; delete PREVIEW_CACHE.nba; delete PREVIEW_CACHE.ice; delete PREVIEW_CACHE.nfl; delete PREVIEW_CACHE.nascar;
+  // after a restart: today's last result from the phone, marked as updating
+  if (!SL_CACHE && !SL_DATE){ try { var last = await KV.get('sl_last'); if (last && last.date === slTodayPT() && last.html) SL_CACHE = last.html; } catch (e) {} }
   if (SL_CACHE){
     el.innerHTML = '<div style="padding:0 0 10px;font-size:12.5px;color:var(--dim2)">↻ Updating to the latest grades…</div>' + SL_CACHE;
     el.querySelectorAll('.slnav').forEach(function(b){ b.addEventListener('click', function(){ slShiftDay(parseInt(b.getAttribute('data-n'), 10)); }); });
@@ -4710,6 +4740,7 @@ async function refreshSuperLocks(force){
       'One card per bet type, with every pick of that kind together and the game named on each row. The <b>score</b> on each row is that pick’s own confidence grade — the same number the app shows, not a hit probability. The green figure under it is that bet type’s all-time graded hit rate, which is why it earned a place here. ' +
       (past ? 'Marks show how each one finished.' : 'Daily sports show today’s slate; NFL and NASCAR show the whole week.') + '</div>';
     SL_CACHE = html;
+    if (!past) KV.set('sl_last', { date: dShown, html: html });
     el.innerHTML = html;
     el.querySelectorAll('.slnav').forEach(function(b){ b.addEventListener('click', function(){ slShiftDay(parseInt(b.getAttribute('data-n'), 10)); }); });
     wireSlJump(el);
