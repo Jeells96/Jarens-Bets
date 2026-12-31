@@ -271,7 +271,13 @@ async function fbWrite(col, doc, obj){
 }
 async function fbListCol(col){
   if (!fbReady()) return {};
-  if (FB_KEEP_ON && FB_IMM.test(col) && !fbListCol._raw) return fbListColPhone(col, async function(c){ fbListCol._raw = true; try { return await fbListCol(c); } finally { fbListCol._raw = false; } });
+  /* phones keep these on the device; each collection's full listing goes
+     through fbListColRaw, so two lists loading at once can't skip the copy */
+  if (FB_KEEP_ON && FB_IMM.test(col)) return fbListColPhone(col, fbListColRaw);
+  return fbListColRaw(col);
+}
+async function fbListColRaw(col){
+  if (!fbReady()) return {};
   const out = {}; let tok = '';
   for (let page = 0; page < 4; page++){
     const url = 'https://firestore.googleapis.com/v1/projects/' + FB.projectId +

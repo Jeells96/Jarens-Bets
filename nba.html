@@ -334,7 +334,13 @@ function fbErr(kind, status){
 }
 async function fbListCol(col){
   if (!fbReady()) return {};
-  if (FB_KEEP_ON && FB_IMM.test(col) && !fbListCol._raw) return fbListColPhone(col, async function(c){ fbListCol._raw = true; try { return await fbListCol(c); } finally { fbListCol._raw = false; } });
+  /* phones keep these on the device; each collection's full listing goes
+     through fbListColRaw, so two lists loading at once can't skip the copy */
+  if (FB_KEEP_ON && FB_IMM.test(col)) return fbListColPhone(col, fbListColRaw);
+  return fbListColRaw(col);
+}
+async function fbListColRaw(col){
+  if (!fbReady()) return {};
   const out = {};
   let tok = '';
   do {   // every page: a season outgrows one 400-doc page
@@ -2330,9 +2336,11 @@ function dkPreGame(it, tip, milestone){
 }
 async function fetchDkProps(eid){
   const out = {}, seenPx = {};
+  const pUrl = page => 'https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/' + eid + '/competitions/' + eid + '/odds/100/propBets?limit=1000&page=' + page;
+  const firstP = fetch(pUrl(1), { cache: 'no-store' });   // alongside the tip-off time, not after it
   const tip = await espnTipTime('basketball/leagues/nba', eid);
   for (let page = 1; page <= 3; page++){
-    const r = await fetch('https://sports.core.api.espn.com/v2/sports/basketball/leagues/nba/events/' + eid + '/competitions/' + eid + '/odds/100/propBets?limit=1000&page=' + page, { cache: 'no-store' });
+    const r = page === 1 ? await firstP : await fetch(pUrl(page), { cache: 'no-store' });
     if (r.status === 404) return out;      // DraftKings posted no props for this game
     if (!r.ok) throw new Error('ESPN props ' + r.status);
     const j = await r.json();
@@ -2465,10 +2473,10 @@ async function loadDkpView(){
   const v = state.dkpView;
   const done = state.slate.games.filter(function(g){ return g.completed; }).map(function(g){ return g.id; });
   try { if (done.length){ const day = await dkPropsForDate(ds, done); done.forEach(function(id){ v.games[id] = day[String(id)] || null; }); } } catch (e) {}
-  for (const g of state.slate.games){
-    if (g.completed) continue;
+  // tonight's games all at once (they were fetched one after another)
+  await Promise.all(state.slate.games.filter(function(g){ return !g.completed; }).map(async function(g){
     try { v.games[g.id] = await fetchDkProps(g.id); } catch (e){ v.games[g.id] = null; }
-  }
+  }));
   v.loading = false; v.done = true;
   if (state.slateDate !== ds) return;
   try { if (document.getElementById('tab-bets') && !document.getElementById('tab-bets').classList.contains('hidden')) renderBets(); } catch (e) {}

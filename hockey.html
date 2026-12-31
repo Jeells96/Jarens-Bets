@@ -152,8 +152,10 @@ function dkPreGame(it, tip){
   return isFinite(line) ? { line: line, am: isFinite(am) ? am : null, after: after } : null;
 }
 async function fetchDkLines(eid){
+  // the lines and the tip-off time at once, not one after the other
+  const rP = fetch('https://sports.core.api.espn.com/v2/sports/hockey/leagues/nhl/events/' + eid + '/competitions/' + eid + '/odds/100/propBets?limit=1000', { cache: 'no-store' });
   const tip = await espnTipTime('hockey/leagues/nhl', eid);
-  const r = await fetch('https://sports.core.api.espn.com/v2/sports/hockey/leagues/nhl/events/' + eid + '/competitions/' + eid + '/odds/100/propBets?limit=1000', { cache: 'no-store' });
+  const r = await rP;
   if (r.status === 404) return {};
   if (!r.ok) throw new Error('ESPN props ' + r.status);
   const j = await r.json(), out = {}, px = {}, seen = {};
@@ -212,7 +214,8 @@ async function loadDkpView(){
   const v = state.dkpView = { date: ds, games: {} };
   const done = state.slate.games.filter(function(g){ return g.completed; }).map(function(g){ return g.id; });
   try { if (done.length){ const day = await dkLinesForDate(ds, done); done.forEach(function(id){ v.games[id] = day[String(id)] || null; }); } } catch (e) {}
-  for (const g of state.slate.games){ if (!g.completed){ try { v.games[g.id] = await fetchDkLines(g.id); } catch (e){ v.games[g.id] = null; } } }
+  // tonight's games all at once
+  await Promise.all(state.slate.games.filter(function(g){ return !g.completed; }).map(async function(g){ try { v.games[g.id] = await fetchDkLines(g.id); } catch (e){ v.games[g.id] = null; } }));
   if (state.slate && state.slate.date === ds){ try { renderBets(); } catch (e) {} }
 }
 function dkP1Unit(rec, proj, lines){
@@ -391,7 +394,13 @@ async function fbWrite(col, doc, obj){
 }
 async function fbListCol(col){
   if (!fbReady()) return {};
-  if (FB_KEEP_ON && FB_IMM.test(col) && !fbListCol._raw) return fbListColPhone(col, async function(c){ fbListCol._raw = true; try { return await fbListCol(c); } finally { fbListCol._raw = false; } });
+  /* phones keep these on the device; each collection's full listing goes
+     through fbListColRaw, so two lists loading at once can't skip the copy */
+  if (FB_KEEP_ON && FB_IMM.test(col)) return fbListColPhone(col, fbListColRaw);
+  return fbListColRaw(col);
+}
+async function fbListColRaw(col){
+  if (!fbReady()) return {};
   const out = {};
   let tok = '';
   for (let page = 0; page < 4; page++){

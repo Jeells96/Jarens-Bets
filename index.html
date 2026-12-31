@@ -339,6 +339,11 @@ body{
 .zoombtn{ background:none; border:1px solid var(--hair); color:var(--dim); border-radius:8px;
   padding:5px 9px; font:800 13px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; cursor:pointer; }
 .zoombtn:active{ color:var(--bone); background:var(--face); }
+/* bigger tap areas, same look: header buttons and each card's Open link */
+.zoombtn{ position:relative; }
+.zoombtn::after, .bellbtn::after, .gearbtn::after{ content:''; position:absolute; left:0; right:0; top:-8px; bottom:-8px; }
+.cta{ position:relative; }
+.cta::after{ content:''; position:absolute; left:-4px; right:-4px; top:-5px; bottom:-9px; }
 .zoombar{ position:fixed; left:50%; transform:translateX(-50%); bottom:calc(16px + env(safe-area-inset-bottom));
   z-index:2000; display:flex; align-items:center; gap:6px; padding:8px; border-radius:14px;
   background:var(--panel); border:1px solid var(--hair2); box-shadow:0 10px 30px rgba(0,0,0,.55); }
@@ -525,7 +530,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-31a';
+var BOARD_BUILD = '2026-12-31b';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -1006,11 +1011,13 @@ var FREE_TOP_LABELS = { hits: 'Batter hits', tb: 'Total bases', hr: 'Home runs',
 async function fillFreeTop3(){
   var sb = document.getElementById('sb-free');
   if (!sb) return;
+  // only shown to members who have just the free app — nobody else downloads its history
+  if (!useFreeMlb()) return;
   var setMsg = function(html){ BOARD_STATS.mlbfree = { markets: [], msg: html }; bbChip('mlbfree'); renderStats(); };
   try {
     var locksRaw = (await adminGetDoc('locks')) || {};
     var locks = {}; Object.keys(FREE_TOP_DEF).forEach(function(k){ locks[k] = (typeof locksRaw[k] === 'number') ? locksRaw[k] : FREE_TOP_DEF[k]; });
-    var days = await listAllDocs(ADMIN, 'shared_history');
+    var days = await listAllDocsKept(ADMIN, 'shared_history');
     if (!days.length){ setMsg('<span class="k">Record syncing.</span> Free rates appear after the next graded slate.'); return; }
     var agg = freeRates(days, locks);
     var rows = Object.keys(FREE_TOP_LABELS).map(function(k){ return { label: FREE_TOP_LABELS[k], hit: agg[k].h, n: agg[k].n }; });
@@ -3744,11 +3751,11 @@ async function openSettingsPanel(){
   };
 
   var ensurePrem = async function(){
-    if (!PREVIEW_CACHE.prem) PREVIEW_CACHE.prem = await listAllDocs(ADMIN, 'fable_hits');
+    if (!PREVIEW_CACHE.prem) PREVIEW_CACHE.prem = await listAllDocsKept(ADMIN, 'fable_hits');
     return PREVIEW_CACHE.prem;
   };
   var ensureFree = async function(){
-    if (!PREVIEW_CACHE.free) PREVIEW_CACHE.free = await listAllDocs(ADMIN, 'shared_history');
+    if (!PREVIEW_CACHE.free) PREVIEW_CACHE.free = await listAllDocsKept(ADMIN, 'shared_history');
     return PREVIEW_CACHE.free;
   };
   var ensureNBA = async function(){
