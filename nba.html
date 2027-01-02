@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <script src="./edgefs.js?v=1"></script>
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=9"></script>
+<script src="./learner.js?v=10"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -1919,7 +1919,7 @@ async function runCronGrade(){
       try { const sb = await fetch(ESPN.scoreboard(toESPN(tdate)), { cache: 'no-store' }); if (sb.ok) tgames = parseScoreboard(await sb.json()); } catch (e) {}
       const tlocks = [];
       for (const g of tgames){
-        if (g.completed) continue;
+        if (g.stateCode ? g.stateCode !== 'pre' : g.completed) continue;   // started: keeps what it was published with (below)
         let inj = {};
         try { const s = await fetchSummary(g.id); if (s) inj = extractInjuries(s); } catch (e) {}
         const proj = projectGame(g, inj, tdate);
@@ -1950,6 +1950,16 @@ async function runCronGrade(){
         } catch (e){ clog('learned picks warn: ' + e.message); }
         await sleep(60);
       }
+      /* A game that has started keeps the picks it was published with: DraftKings'
+         number changes at tip-off, so re-working it later gave a different list
+         than the one members saw (and may have bet). */
+      try {
+        const prevT = await fbRead(FB_NS, 'today');
+        if (prevT && prevT.date === tdate && Array.isArray(prevT.locks)){
+          const st = new Set(tgames.filter(function(g){ return g.stateCode ? g.stateCode !== 'pre' : g.completed; }).map(function(g){ return g.away.abbr + '@' + g.home.abbr; }));
+          tlocks.unshift.apply(tlocks, prevT.locks.filter(function(l){ return st.has(l.gm); }));
+        }
+      } catch (e) {}
       await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: catTh('lrnSafe'), bars: catBars() }); await archiveShown(tdate, tlocks);  // Super Locks judges props at this same bar
       clog('published ' + tlocks.length + ' lock(s) to nba/today for the Board');
     } catch (e){ clog('today-locks publish warn: ' + (e && e.message || e)); }
@@ -3161,18 +3171,32 @@ function renderGameDetail(id, summary){
 const NB = { open: {}, why: null, loading: false, tried: {}, mybOpen: false, lrn: {} };
 /* Learned player props: two lists side by side (Safest, Value), each with
    its walk-forward record and what it paid, plus what the learner found. */
+function pubStarted(ds){
+  const P = state.pubToday;
+  if (!P || P.ds !== ds || Date.now() - P.at > 180000){
+    if (!pubStarted._busy){ pubStarted._busy = true;
+      fbRead(FB_NS, 'today').then(function(d){ state.pubToday = { ds: ds, d: d, at: Date.now() }; }).catch(function(){ state.pubToday = { ds: ds, d: null, at: Date.now() }; })
+        .then(function(){ pubStarted._busy = false; try { if (document.getElementById('tab-bets') && !document.getElementById('tab-bets').classList.contains('hidden')) renderBets(); } catch (e) {} }); }
+    if (!P || P.ds !== ds) return [];
+  }
+  if (!P.d || P.d.date !== ds || !Array.isArray(P.d.locks) || !state.slate) return [];
+  const st = new Set(state.slate.games.filter(function(g){ return g.stateCode ? g.stateCode !== 'pre' : g.completed; }).map(function(g){ return g.away.abbr + '@' + g.home.abbr; }));
+  return P.d.locks.filter(function(l){ return l.cat === 'lrnSafe' && st.has(l.gm); }).map(ENG.pubPick).filter(Boolean);
+}
 function lrnSectionHtml(ds){
   const L = state.learner, today = todayPT();
   const lists = { safe: [], value: [] };
   const live = !!(state.slate && state.slate.date === ds && ds >= today);
   if (live && NB.lrn.panel){
     for (const g of state.slate.games){
-      if (g.completed) continue;
+      if (g.stateCode ? g.stateCode !== 'pre' : g.completed) continue;   // started: shown as published (below)
       const lines = dkLinesFor(g);
       if (!lines) continue;
       for (const b of learnedFor(g, lines, ds)){ if (b.safe) lists.safe.push(b.safe); if (b.value) lists.value.push(b.value); }
     }
   }
+  // games that have started: the picks they were published with (what Super Locks shows)
+  if (live && NB.lrn.panel) lists.safe = lists.safe.concat(pubStarted(ds));
   return ENG.sectionHtml({ typeRec: function(t){ return ENG.typeRecOf(CAT_RECORDS && CAT_RECORDS.props, t); }, L: L && L.models ? L : null, loadingModel: state.lrnLoading, lists: lists, rec: catRate,
     th: { safe: catTh('lrnSafe'), value: catTh('lrnValue') }, open: NB.lrn, live: live,
     loading: !!(state.dkpView && state.dkpView.loading),

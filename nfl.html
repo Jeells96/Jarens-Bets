@@ -6899,8 +6899,9 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
           try { await loadRemoteDKOdds(); } catch (e) {} // ATS needs the stored DK spreads
           try { await ensureNflLines(state.games, state.season, state.week); } catch (e) {}
           const lineBetsNow = gatherLineBets();
+          const glStarted = g => !g.completed && g.date && Date.parse(g.date) <= Date.now();
           for (const g of state.games){
-            if (g.completed) continue;
+            if (g.completed || glStarted(g)) continue;   // a game under way keeps what it was published with (below)
             /* Never publish a bet whose injury/weather inputs aren't posted yet
                — that's how Week 1 picks leaked into Super Locks in July. */
             if (gbEarly(g)){ skippedEarly++; continue; }
@@ -6928,6 +6929,16 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
             }
           }
         }
+        /* A game under way keeps the picks it was published with, so Super Locks
+           and Gridline never show a list members didn't see before kickoff. */
+        try {
+          const live = new Set((state.games || []).filter(g => !g.completed && g.date && Date.parse(g.date) <= Date.now()).map(g => g.away.abbr + '@' + g.home.abbr));
+          if (live.size){
+            const prev = await fsGetDoc('gridline/todayLocks');
+            const pl = prev && prev.locks ? JSON.parse(prev.locks) : [];
+            tlocks.unshift(...pl.filter(l => live.has(String(l.gm || '').split(' ')[0])));
+          }
+        } catch (e) {}
         await fsSetDoc('gridline/todayLocks', { date: ptToday, locks: JSON.stringify(tlocks), bars: JSON.stringify(catBars()), t: Date.now() });
         console.log('[nfl] published ' + tlocks.length + ' lock(s) to gridline/todayLocks' +
           (skippedEarly ? ' (' + skippedEarly + ' game(s) held back — injuries/weather not posted yet)' : ''));
@@ -7015,7 +7026,7 @@ if (new URLSearchParams(location.search).get('cron') === 'dk') {
 setTimeout(() => { loadRemoteDKOdds(); loadRemoteDKStatus(); pullSharedLockCfg().then(ok => { if (ok && state.activeTab === 'facts') render(); }); pullLabCfg().then(ok => { if (ok) render(); }); if (!new URLSearchParams(location.search).get('cron')) loadFirebaseAccuracy(); }, 600);
 </script>
 
-<script src="./learner.js?v=9"></script>
+<script src="./learner.js?v=10"></script>
 <script>window.__APPKEY='nfl';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════

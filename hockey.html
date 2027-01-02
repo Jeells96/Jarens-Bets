@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <script src="./edgefs.js?v=1"></script>
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=9"></script>
+<script src="./learner.js?v=10"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -754,18 +754,32 @@ function learnedTonight(ds, linesById){
   const key = ds + ':' + Object.keys(linesById).filter(function(k){ return linesById[k]; }).length;
   if (state.lrnTonight && state.lrnTonight.key === key) return state.lrnTonight.pk;
   const byDate = {}; for (const d of allRecDates()){ if (d >= ds) break; const r = loadRecs(d); if (r && r.length) byDate[d] = r; }
-  const tonight = state.slate.games.filter(function(g){ return !g.completed && linesById[g.id]; }).map(function(g){ return { date: ds, game: g, lines: linesById[g.id] }; });
+  const tonight = state.slate.games.filter(function(g){ return (g.state ? g.state === 'pre' : !g.completed) && linesById[g.id]; }).map(function(g){ return { date: ds, game: g, lines: linesById[g.id] }; });
   const rows = nlrnBuild(byDate, {}, MODEL_W.regressGp, tonight).filter(function(r){ return r.date === ds && M[r.kind]; });
   const pk = ENG.picks(rows.map(function(r){ return { r: r, p: ENG.predict(M[r.kind], r.f) }; }));
   state.lrnTonight = { key: key, pk: pk };
   return pk;
 }
+function pubStarted(ds){
+  const P = state.pubToday;
+  if (!P || P.ds !== ds || Date.now() - P.at > 180000){
+    if (!pubStarted._busy){ pubStarted._busy = true;
+      fbRead(FB_NS, 'today').then(function(d){ state.pubToday = { ds: ds, d: d, at: Date.now() }; }).catch(function(){ state.pubToday = { ds: ds, d: null, at: Date.now() }; })
+        .then(function(){ pubStarted._busy = false; if (state.tab === 'bets') renderBets(); }); }
+    if (!P || P.ds !== ds) return [];
+  }
+  if (!P.d || P.d.date !== ds || !Array.isArray(P.d.locks) || !state.slate) return [];
+  const st = new Set(state.slate.games.filter(function(g){ return g.state ? g.state !== 'pre' : g.completed; }).map(function(g){ return g.away.ab + '@' + g.home.ab; }));
+  return P.d.locks.filter(function(l){ return l.cat === 'lrnSafe' && st.has(l.gm); }).map(ENG.pubPick).filter(Boolean);
+}
 function lrnSectionHtml(ds){
   const live = ds === todayPT(), v = state.dkpView, linesById = (v && v.date === ds) ? v.games : {};
   if (live && !(v && v.date === ds)) loadDkpView();
   const pk = live ? learnedTonight(ds, linesById) : [];
+  // games that have started: the picks they were published with (what Super Locks shows)
+  const pub = live ? pubStarted(ds) : [];
   return ENG.sectionHtml({ typeRec: function(t){ return ENG.typeRecOf(state.propsRec, t); }, L: state.learner, title: 'PLAYER PROPS', words: NLRN_WORDS, kindWords: NLRN_KIND_WORDS, loadingModel: state.lrnLoading,
-    lists: { safe: pk.map(function(b){ return b.safe; }).filter(Boolean), value: pk.map(function(b){ return b.value; }).filter(Boolean) },
+    lists: { safe: pk.map(function(b){ return b.safe; }).filter(Boolean).concat(pub), value: pk.map(function(b){ return b.value; }).filter(Boolean) },
     rec: catRate, th: { safe: catTh('lrnSafe'), value: catTh('lrnValue') }, open: HB.lrnOpen = HB.lrnOpen || {}, live: live, loading: live && !(v && v.date === ds),
     pickText: nlrnPick, accent: '#b48cff', esc: esc, intro: 'Goals, points and assists against DraftKings\u2019 own pre-game price.' });
 }
@@ -1797,7 +1811,7 @@ async function runCronGrade(){
       if (tgames.length && prior.length >= 100){
         const tctx = { rates: teamRates(prior), players: playerRates(prior) };
         for (const gg of tgames){
-          if (gg.completed) continue;
+          if (gg.state ? gg.state !== 'pre' : gg.completed) continue;   // started: keeps what it was published with (below)
           const proj = projectGame(gg, tctx);
           if (!proj) continue;
           const gm = gg.away.ab + '@' + gg.home.ab;
@@ -1819,12 +1833,23 @@ async function runCronGrade(){
       // learned safest player props, from tonight's live DraftKings prices
       try {
         if (state.learner && state.learner.models && Object.keys(tlNight).length){
-          const keep = state.slate; state.slate = { date: tdate, games: tgames }; state.lrnTonight = null;
+          const keep = state.slate; state.slate = { date: tdate, games: tgames.filter(function(g){ return g.state ? g.state === 'pre' : !g.completed; }) }; state.lrnTonight = null;
           const lpk = learnedTonight(tdate, tlNight); state.slate = keep; state.lrnTonight = null;
           for (const b of lpk){ const c = b.safe; if (!c) continue; const sc = Math.round(100 * c.ch);
             if (sc >= catTh('lrnSafe')) tlocks.push({ cat: 'lrnSafe', gm: c.r.gm, desc: c.r.name + ' — ' + nlrnPick(c) + ' (DK ' + ENG.fmtPx(c.price) + ')', metric: sc }); }
         }
       } catch (e){ clog('learned locks skipped: ' + e.message); }
+      /* A game that has started keeps the picks it was published with: DraftKings'
+         number changes at puck drop, so re-working it later gave a different list
+         than the one members saw (and may have bet). */
+      try {
+        const prevT = await fbRead(FB_NS, 'today');
+        if (prevT && prevT.date === tdate && Array.isArray(prevT.locks)){
+          const st = new Set(tgames.filter(function(g){ return g.state ? g.state !== 'pre' : g.completed; }).map(function(g){ return g.away.ab + '@' + g.home.ab; }));
+          const kept = prevT.locks.filter(function(l){ return st.has(l.gm); });
+          tlocks.unshift.apply(tlocks, kept);
+        }
+      } catch (e) {}
       await fbWrite(FB_NS, 'today', { date: tdate, locks: tlocks, lrnTh: catTh('lrnSafe'), bars: catBars() }); await archiveShown(tdate, tlocks);  // Super Locks judges props at this same bar
       clog('published ' + tlocks.length + ' lock(s) to nhl/today for the Board');
     /* CHAMPION vs CHALLENGER: with Lab weights applied, also grade the DEFAULT

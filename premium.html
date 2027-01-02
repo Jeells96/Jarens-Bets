@@ -17,7 +17,7 @@
 <title>Diamond IQ Premium v3.3</title>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
-<script src="./learner.js?v=9"></script>
+<script src="./learner.js?v=10"></script>
 <style>
 :root{
   --bg:#0B0E14; --card:#131824; --card2:#1A2130; --bdr:#232B3D;
@@ -3530,10 +3530,16 @@ async function plrnPass(log,force){
       const s=await withTO(db.collection('fable_hits').doc(today).get(),12000);
       if(s.exists){
         const v=s.data(),px={[today]:await plrnPullDay(today,names)};
-        const rows=plrnBuild({[today]:{rows:v.rows||[],mk:v.mk||{},results:{}}},px,names).filter(r=>r.live&&models[r.kind]);
+        /* a game that has started keeps the picks it was published with (DraftKings'
+           number moves once it's under way), so the app and Super Locks never
+           lose or change a pick members saw before first pitch */
+        const started=new Set(),now=Date.now();
+        for(const e in px[today]||{}){const g=px[today][e];if(g&&(g.done||(g.tip&&Date.parse(g.tip)<=now)))started.add((g.teams||[]).join('@'));}
+        const rows=plrnBuild({[today]:{rows:v.rows||[],mk:v.mk||{},results:{}}},px,names).filter(r=>r.live&&models[r.kind]&&!started.has(r.gm));
         const pk=E.picks(rows.map(r=>({r,p:E.predict(models[r.kind],r.f)})));
         const slim=c=>({n:c.r.name,gm:c.r.gm,k:c.r.kind,line:c.r.line,over:c.over,ch:Math.round(1000*c.ch)/1000,be:Math.round(1000*c.be)/1000,edge:Math.round(1000*c.edge)/1000,price:c.price,unconf:c.r.unconf});
-        save.today={date:today,t:new Date().toISOString(),safe:pk.map(b=>b.safe).filter(Boolean).map(slim),value:pk.map(b=>b.value).filter(Boolean).map(slim)};
+        const prevT=doc&&doc.today&&doc.today.date===today?doc.today:null,keepS=l=>(l||[]).filter(c=>started.has(c.gm));
+        save.today={date:today,t:new Date().toISOString(),safe:keepS(prevT&&prevT.safe).concat(pk.map(b=>b.safe).filter(Boolean).map(slim)),value:keepS(prevT&&prevT.value).concat(pk.map(b=>b.value).filter(Boolean).map(slim))};
         log('learner: today '+save.today.safe.length+' priced lines');
       }
     }catch(e){log('learner today failed: '+e.message);}

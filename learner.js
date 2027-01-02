@@ -198,7 +198,20 @@ ENG.isOwner = function(){
 /* PLAYER PROPS: one line closed; open = two tabs (Most likely / Bigger payout),
    each a plain list — the bet, DraftKings' line, the chance. No explanations:
    the numbers say it. */
+/* A published Super Lock ({cat, gm, desc, metric}) as a panel row, so a game
+   that has started shows the picks it was published with, in the app and in
+   Super Locks alike. Reads both apps' desc formats:
+   "Name — UNDER 0.5 assists (DK -750)" and "Name OVER 1.5 steals (learned 88% · DK -200)". */
+ENG.pubPick = function(l){
+  const d = String((l && l.desc) || '');
+  const m = d.match(/^(.*?)(?:\s+\u2014\s+|\s+)((?:OVER|UNDER)\s+[\d.]+\s+[A-Za-z]+(?:\s+(?:yds|yards|tds))?|1\+\s*[A-Za-z]+|anytime goal)/i);
+  if (!m) return null;
+  const px = d.match(/DK\s*([+\-\u2212]?\d+)/);
+  return { r: { name: m[1].trim(), gm: l.gm || '', key: 'pub:' + d }, ch: (+l.metric || 0) / 100, price: px ? +px[1].replace('\u2212', '-') : null,
+    over: !/^UNDER/i.test(m[2]), _txt: m[2], hit: null, edge: 0, be: 0, pub: true };
+};
 ENG.sectionHtml = function(o){
+  { const pt = o.pickText; o = Object.assign({}, o, { pickText: c => c._txt || pt(c) }); }   // published rows carry their own text
   const A = o.accent || '#b48cff', esc = o.esc || (s => String(s == null ? '' : s));
   const L = o.L, panelOpen = !!o.open.panel, tab = o.open.value ? 'value' : 'safe';
   const recTxt = k => { const r = o.rec(k); return r ? '<b style="color:' + (r.per100 != null && r.per100 >= 0 ? 'var(--green,#39d98a)' : 'var(--text,#fff)') + '">' + r.pct + '%</b>' + (r.px != null ? ' <span class="muted">' + ENG.lineTxt(r.px) + '</span>' : '') : '<span class="muted">\u2014</span>'; };
