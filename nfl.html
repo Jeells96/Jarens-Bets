@@ -1199,7 +1199,7 @@ body{font-size:16px}
       <!-- Member access (paywall PIN, synced via Firestore) -->
       <div class="setting-section">
         <div class="setting-label" style="margin-bottom:6px">Member PIN (paywall)</div>
-        <div class="setting-note">The 4-digit PIN members use to enter the site. Synced through Firebase so every device sees the same PIN. Admin PIN (2325) always works as a master key.</div>
+        <div class="setting-note">The 4-digit PIN members use to enter the site. Synced through Firebase so every device sees the same PIN.</div>
         <input type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" id="member-pin-set" class="pin-input" style="font-size:18px;margin-top:8px" autocomplete="off" placeholder="Set member PIN" />
         <button class="scan-btn" id="member-pin-save" style="margin-top:8px">Save member PIN → Firebase</button>
         <div class="setting-note" id="member-pin-status"></div>
@@ -1277,11 +1277,6 @@ body{font-size:16px}
   </div>
 </main>
 
-<div class="foot">
-  <span class="divider"></span>
-  Projections blend recent form &amp; season averages with opponent matchup.<br>
-  Backtest tool — not betting advice.
-</div>
 
 <script>
 'use strict';
@@ -5621,7 +5616,9 @@ function getPlayerCntProj(p, key, ctx) {
    paid odds call. Points and yards are only ever an OVER/UNDER of that line;
    a player or game DraftKings didn't price has no bet and no grade. */
 const NFL_LINES_COL = 'nfl_dkprops';   // nfl_dkprops/2026_W05 = { season, week, games: '{"eventId":{total,spreadHome,team:{},players:{}}}' }
-const NFL_PROP_TYPES = { 'Total Passing Yards (incl. overtime)': 'pass', 'Total Rushing Yards (incl. overtime)': 'rush', 'Total Receiving Yards (incl. overtime)': 'rec' };
+const NFL_PROP_TYPES = { 'Total Passing Yards (incl. overtime)': 'pass', 'Total Rushing Yards (incl. overtime)': 'rush', 'Total Receiving Yards (incl. overtime)': 'rec',
+  // count props: ESPN's free feed carries these lines too (the paid pull only buys what the settings tick)
+  'Total Receptions (incl. overtime)': 'recs', 'Total Passing Touchdowns (incl. overtime)': 'ptd' };
 const TOTAL_SIGMA = 13.5;     // SD of an NFL game total around a fair line
 const TEAM_PTS_SIGMA = 9.5;   // SD of one team's points
 /* ESPN keeps DraftKings' last LIVE (in-game) number on a prop once its game
@@ -5649,7 +5646,7 @@ async function fetchNflLines(eid) {
   const gameP = fetch(base, { cache: 'no-store' }).catch(() => null);
   const firstP = fetch(base + '/100/propBets?limit=1000&page=1', { cache: 'no-store' });
   const tip = await tipP;
-  const out = { players: {}, team: {}, v: 2 }, tt = {};
+  const out = { players: {}, team: {}, v: 3 }, tt = {};   // v3: + receptions / pass TD lines and prices
   let homeId = null;
   const idOf = ref => (String((ref && ref.$ref) || '').match(/\/(?:athletes|teams)\/(\d+)/) || [])[1];
   for (let page = 1; page <= 3; page++) {
@@ -5724,8 +5721,8 @@ async function ensureNflLines(games, season, week) {
   let stored = {};
   try { const d = await fsGetDoc(docPath); if (d && d.games) stored = typeof d.games === 'string' ? JSON.parse(d.games) : d.games; } catch (e) {}
   const todo = [];
-  // v2 = team totals read as the main line (older entries could hold a random alternate): re-read those once
-  for (const g of need) { const k = String(g.id); if (g.completed && (stored[k] === null || (stored[k] && stored[k].v === 2))) L[k] = stored[k]; else todo.push(g); }
+  // v3 = main-line team totals (v2) + receptions / pass TD lines and game prices: older entries are re-read once
+  for (const g of need) { const k = String(g.id); if (g.completed && (stored[k] === null || (stored[k] && stored[k].v >= 3))) L[k] = stored[k]; else todo.push(g); }
   let added = 0;
   const step = GL_RUN ? 4 : 16;   // a phone asks for the whole slate at once
   for (let i = 0; i < todo.length; i += step) {
@@ -5850,7 +5847,12 @@ function gatherCountProps() {
             // A REAL DraftKings line is the entry ticket. Without one there is no
             // bet to make and nothing to grade — the category simply skips this
             // player, so its success rate never moves.
-            const dk = dkPropLine(g, p.name, CNT_MARKET[key]);
+            let dk = dkPropLine(g, p.name, CNT_MARKET[key]);
+            if (!dk) {   // no paid line: DraftKings' line (and price, when posted) from ESPN's free feed
+              const L = (state.nflLines || {})[String(g.id)] || {}, st = key === 'receptions' ? 'recs' : 'ptd';
+              const v = L.players && L.players[String(p.id)] && L.players[String(p.id)][st], P = L.px && L.px[String(p.id)] && L.px[String(p.id)][st];
+              if (v != null) dk = { line: v, over: P && P.line === v ? P.o : null, under: P && P.line === v ? P.u : null };
+            }
             if (!dk) continue;
             const got = getPlayerCntProj(p, key, ctx);
             const inj = g.completed ? null : playerInjury(g, p);
@@ -6246,7 +6248,7 @@ function renderGameBets(main) {
   let html = '<div class="bcard" style="padding:15px 16px 12px;border-color:rgba(255,93,93,.35)">' +
     '<div style="font-size:.62rem;font-weight:800;letter-spacing:.2em;color:#ff5d5d;text-transform:uppercase">Game week · NFL</div>' +
     '<div style="font-weight:900;font-size:1.35rem;letter-spacing:-.01em;margin:3px 0 1px">' + weekJumpHtml(state.season + ' · Week ' + state.week) + '</div>' +
-    '<div style="font-size:.72rem;color:rgba(255,255,255,.5)">Gridline · every pick graded walk-forward</div>' + gbNavHtml() + '</div><!--MYB-->';
+    gbNavHtml() + '</div><!--MYB-->';
   /* The page is drawn before anything is loaded and stays drawn all the way
      through, so there is never a moment where Gridline looks like an empty
      app. Whatever state we're in gets said in a card of its own. */
@@ -6331,17 +6333,8 @@ function renderGameBets(main) {
     const ptype = r => ENG.propType(String(r.html).replace(/<[^>]*>/g, ''));
     const grouped = typeof ENG !== 'undefined' && GL_GROUP_CATS.includes(k) && new Set(all.map(ptype).filter(Boolean)).size > 1;
     if (grouped) {
-      const groups = [], by = {};
-      (open ? all : locks).forEach(r => { const t = ptype(r) || 'Other'; if (!by[t]) { by[t] = { t, rows: [] }; groups.push(by[t]); } by[t].rows.push(r); });
-      ENG.orderGroups(groups, g => Math.max.apply(null, g.rows.map(r => r.grade)));
-      if (!groups.length) html += '<div style="font-size:.66rem;color:rgba(255,255,255,.4);padding:3px 0">Nothing this week</div>';
-      html += groups.map(g => {
-        const tr = ENG.typeRecOf(state.fsAccuracy && state.fsAccuracy.props, g.t);
-        const head = '<div style="display:flex;justify-content:space-between;align-items:baseline;font-size:.68rem;font-weight:800;margin:8px 0 1px"><span>' + escapeHtml(g.t) + '</span>' +
-          (tr ? '<span style="color:' + (tr.n >= 20 && tr.pct >= 80 ? '#3fd97a' : 'rgba(255,255,255,.45)') + '">' + tr.pct + '% · ' + tr.n + '</span>' : '') + '</div>';
-        const body = g.rows.map((r, i) => (i === 5 ? '<details class="glmore"><summary style="list-style:none;cursor:pointer;padding:5px 2px;border-top:1px solid rgba(255,255,255,.07);font-size:.66rem;font-weight:700;color:#ff5d5d">+' + (g.rows.length - 5) + ' more ▾</summary>' : '') + gbRowHtml(r, r.grade < rowTh(r))).join('') + (g.rows.length > 5 ? '</details>' : '');
-        return head + body;
-      }).join('');
+      html += ENG.groupedRows({ rows: open ? all : locks, ptype, typeRec: t => ENG.typeRecOf(state.fsAccuracy && state.fsAccuracy.props, t),
+        rowHtml: gbRowHtml, below: r => r.grade < rowTh(r), accent: '#ff5d5d', esc: escapeHtml, empty: 'Nothing this week' });
     } else if (!open) {
       if (locks.length) html += locks.map(r => gbRowHtml(r, false)).join('');
       else html += '<div style="font-size:.66rem;color:rgba(255,255,255,.4);padding:3px 0">Nothing this week</div>';
@@ -6352,7 +6345,7 @@ function renderGameBets(main) {
         let pre = '';
         if (!q && !lineDrawn) {
           lineDrawn = true;
-          pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.56rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + th + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
+          pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.56rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + Math.ceil(th) + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
         }
         return pre + gbRowHtml(r, !q);
       }).join('');
@@ -6969,10 +6962,11 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
             }
           }
         }
-        /* A game under way keeps the picks it was published with, so Super Locks
+        /* A game under way or finished keeps the picks it was published with, so Super Locks
            and Gridline never show a list members didn't see before kickoff. */
         try {
-          const live = new Set((state.games || []).filter(g => !g.completed && g.date && Date.parse(g.date) <= Date.now()).map(g => g.away.abbr + '@' + g.home.abbr));
+          const live = new Set((state.games || []).filter(g => g.date && Date.parse(g.date) <= Date.now())   // started or finished this week: its picks stay (with their results)
+.map(g => g.away.abbr + '@' + g.home.abbr));
           if (live.size){
             const prev = await fsGetDoc('gridline/todayLocks');
             const pl = prev && prev.locks ? JSON.parse(prev.locks) : [];
@@ -7066,7 +7060,7 @@ if (new URLSearchParams(location.search).get('cron') === 'dk') {
 setTimeout(() => { loadRemoteDKOdds(); loadRemoteDKStatus(); pullSharedLockCfg().then(ok => { if (ok && state.activeTab === 'facts') render(); }); pullLabCfg().then(ok => { if (ok) render(); }); if (!new URLSearchParams(location.search).get('cron')) loadFirebaseAccuracy(); }, 600);
 </script>
 
-<script src="./learner.js?v=12"></script>
+<script src="./learner.js?v=13"></script>
 <script>window.__APPKEY='nfl';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════

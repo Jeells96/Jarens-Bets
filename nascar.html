@@ -296,13 +296,16 @@ async function fbListColRaw(col){
 }
 async function fbListColIds(col){ const o = await fbListCol(col); return Object.keys(o); }
 const REC_PREFIX = 'nascar_recs_'; // one localStorage key per race date
-function loadRecs(date){ try { return JSON.parse(localStorage.getItem(REC_PREFIX + date) || 'null'); } catch (e){ return null; } }
-function saveRecs(date, recs){ try { localStorage.setItem(REC_PREFIX + date, JSON.stringify(recs)); return true; } catch (e){ return false; } }
+function loadRecs(date){ if (MEMRECS[date]) return MEMRECS[date]; try { return JSON.parse(localStorage.getItem(REC_PREFIX + date) || 'null'); } catch (e){ return null; } }
+function saveRecs(date, recs){ try { localStorage.setItem(REC_PREFIX + date, JSON.stringify(recs)); delete MEMRECS[date]; return true; } catch (e){ MEMRECS[date] = recs; return true; } }   // storage full: keep it for this open
+/* History that couldn't be saved because the phone's storage for this site
+   was full: kept for this open, so the app still loads instead of hanging. */
+const MEMRECS = {};
 function allRecDates(){
-  const out = [];
+  const out = Object.keys(MEMRECS);
   for (let i = 0; i < localStorage.length; i++){
     const k = localStorage.key(i);
-    if (k && k.indexOf(REC_PREFIX) === 0) out.push(k.slice(REC_PREFIX.length));
+    if (k && k.indexOf(REC_PREFIX) === 0 && !MEMRECS[k.slice(REC_PREFIX.length)]) out.push(k.slice(REC_PREFIX.length));
   }
   return out.sort();
 }
@@ -396,7 +399,7 @@ async function loadNextRace(){
     if (ev){
       const name = ev.name || ev.shortName || 'Next race';
       const date = (ev.date || '').slice(0, 10);
-      state.nextRace = { name: name, date: date, official: officialRaceName(name, date), trackType: trackTypeOf((ev.name || '') + ' ' + (ev.shortName || '')) };
+      state.nextRace = { name: name, date: date, start: ev.date || null, done: !!(ev.status && ev.status.type && ev.status.type.completed), official: officialRaceName(name, date), trackType: trackTypeOf((ev.name || '') + ' ' + (ev.shortName || '')) };
     }
   } catch (e) {}
   return state.nextRace;
@@ -1015,7 +1018,7 @@ function renderBets(){
         if (th > 0 && !isBet && !lineDrawn){
           lineDrawn = true;
           pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed var(--speed)"></div>' +
-            '<span style="font-size:10.5px;font-weight:800;letter-spacing:.08em;color:var(--speed);white-space:nowrap">BET LINE · ' + th + ' — bet above, skip below</span>' +
+            '<span style="font-size:10.5px;font-weight:800;letter-spacing:.08em;color:var(--speed);white-space:nowrap">BET LINE · ' + Math.ceil(th) + '</span>' +
             '<div style="flex:1;border-top:2px dashed var(--speed)"></div></div>';
         }
         const mkey = mybRaceDate() + '|' + key + '|' + x.aId + '|' + (x.bId || '');
@@ -1173,8 +1176,13 @@ async function runCronGrade(){
     /* SUPER LOCKS: publish the next race's qualifying locks for the Board. */
     try {
       await loadNextRace();
-      const up = projectUpcoming();
-      const tlocks = [];
+      const nr = state.nextRace || {};
+      // once the race has started it keeps the picks it was published with
+      const started = nr.done || (nr.start && Date.parse(nr.start) <= Date.now());
+      let prevLocks = null;
+      if (started){ try { const pv = await fbRead(FB_NS, 'today'); if (pv && Array.isArray(pv.locks) && pv.locks.length) prevLocks = pv.locks; } catch (e) {} }
+      const up = prevLocks ? null : projectUpcoming();
+      const tlocks = prevLocks ? prevLocks.slice() : [];
       if (up){
         const P = up.proj, fav = P.favId && P.byId[P.favId];
         // the race is this sport's "game" — every pick carries it
@@ -1381,7 +1389,7 @@ async function runLab(){
 })();
 </script>
 
-<script src="./learner.js?v=12"></script>
+<script src="./learner.js?v=13"></script>
 <script>window.__APPKEY='nascar';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════

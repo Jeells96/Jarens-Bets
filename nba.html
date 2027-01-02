@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <script src="./edgefs.js?v=1"></script>
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=12"></script>
+<script src="./learner.js?v=13"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -460,7 +460,7 @@ function clearUrlCache(){
   for (const k in memCache) delete memCache[k];
   return n;
 }
-function deleteBuiltData(){ return removeKeys(/^hiq_v\d+_(rec_|day_|posmap)/); }
+function deleteBuiltData(){ const n = RS.keys().length; RS.clear(); return n + removeKeys(/^hiq_v\d+_(rec_|day_|posmap)/); }
 
 function safeSetItem(key, val){
   try { localStorage.setItem(key, val); return true; }
@@ -949,20 +949,68 @@ function parseGameRecord(summary, dateStr){
   };
 }
 
-/* ---- record store + hydration ---- */
+/* ---- record store + hydration ----
+   The game records (~5 MB for two seasons) live in IndexedDB, held in memory
+   while the app is open. They used to sit in localStorage, which every app on
+   this site shares (~5 MB in all): The Key filled it, so Icing, Pete's Picks
+   and Premium couldn't save their history, hung on "Loading" and re-read it
+   all from Firebase on every open. A phone moves its old copy over once. */
+const RS = {
+  m: new Map(), db: null, legacy: false, pend: new Map(), t: null,
+  load: function(){
+    return new Promise(function(res){
+      let req;
+      try { req = indexedDB.open('hiq_recs', 1); } catch (e){ RS.legacy = true; return res(); }
+      req.onupgradeneeded = function(){ req.result.createObjectStore('r'); };
+      req.onerror = function(){ RS.legacy = true; res(); };
+      req.onsuccess = function(){
+        RS.db = req.result;
+        const tx = RS.db.transaction('r', 'readonly'), st = tx.objectStore('r'), cur = st.openCursor();
+        cur.onsuccess = function(){ const c = cur.result; if (c){ RS.m.set(c.key, c.value); c.continue(); } };
+        tx.oncomplete = function(){
+          // one-time move out of the shared localStorage
+          const old = [];
+          try { for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && k.indexOf(REC_PREFIX) === 0) old.push(k); } } catch (e) {}
+          if (!old.length) return res();
+          const tx2 = RS.db.transaction('r', 'readwrite'), st2 = tx2.objectStore('r');
+          for (const k of old){ const v = localStorage.getItem(k); if (v != null){ RS.m.set(k, v); st2.put(v, k); } }
+          tx2.oncomplete = function(){ for (const k of old){ try { localStorage.removeItem(k); } catch (e) {} } res(); };
+          tx2.onerror = function(){ res(); };
+        };
+        tx.onerror = function(){ RS.legacy = true; res(); };
+      };
+    });
+  },
+  get: function(k){ if (RS.legacy){ try { return localStorage.getItem(k); } catch (e){ return null; } } const v = RS.m.get(k); return v == null ? null : v; },
+  has: function(k){ return RS.get(k) != null; },
+  set: function(k, v){
+    if (RS.legacy) return safeSetItem(k, v);
+    RS.m.set(k, v); RS.pend.set(k, v);
+    if (!RS.t) RS.t = setTimeout(RS.flush, 250);
+    return true;
+  },
+  flush: function(){
+    RS.t = null; if (!RS.db || !RS.pend.size) return;
+    const batch = RS.pend; RS.pend = new Map();
+    try { const st = RS.db.transaction('r', 'readwrite').objectStore('r'); batch.forEach(function(v, k){ st.put(v, k); }); } catch (e) {}
+  },
+  keys: function(){
+    if (!RS.legacy) return Array.from(RS.m.keys());
+    const out = []; try { for (let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if (k && k.indexOf(REC_PREFIX) === 0) out.push(k); } } catch (e) {}
+    return out;
+  },
+  clear: function(){ RS.m.clear(); RS.pend.clear(); try { if (RS.db) RS.db.transaction('r', 'readwrite').objectStore('r').clear(); } catch (e) {} }
+};
 function recKey(id){ return REC_PREFIX + id; }
-function hasRecord(id){ try { return localStorage.getItem(recKey(id)) != null; } catch (e){ return false; } }
-function saveRecord(rec){ return safeSetItem(recKey(rec.id), JSON.stringify(rec)); }
+function hasRecord(id){ return RS.has(recKey(id)); }
+function saveRecord(rec){ return RS.set(recKey(rec.id), JSON.stringify(rec)); }
+function loadRecord(id){ try { const raw = RS.get(recKey(id)); return raw ? JSON.parse(raw) : null; } catch (e){ return null; } }
 
 function eachStoredRecord(fn){
-  const keys = [];
-  for (let i = 0; i < localStorage.length; i++){
-    const k = localStorage.key(i);
-    if (k && k.indexOf(REC_PREFIX) === 0) keys.push(k);
-  }
+  const keys = RS.keys();
   for (const k of keys){
     try {
-      const raw = localStorage.getItem(k);
+      const raw = RS.get(k);
       const rec = JSON.parse(raw);
       if (rec) fn(rec, raw.length);
     } catch (e) {}
@@ -1916,7 +1964,7 @@ async function runCronGrade(){
       const tdate = todayPT();
       let tgames = [];
       try { const sb = await fetch(ESPN.scoreboard(toESPN(tdate)), { cache: 'no-store' }); if (sb.ok) tgames = parseScoreboard(await sb.json()); } catch (e) {}
-      const tlocks = [];
+      const tlocks = [], tnight = {};
       for (const g of tgames){
         if (g.stateCode ? g.stateCode !== 'pre' : g.completed) continue;   // started: keeps what it was published with (below)
         let inj = {};
@@ -1928,6 +1976,7 @@ async function runCronGrade(){
         // game and everything bet on it in one place
         let plines = null;
         try { plines = await fetchDkProps(g.id); } catch (e) {}
+        if (plines) tnight[g.id] = plines;
         // px = DraftKings' price for the side (ESPN's free feed) — shown next to every lock
         const pgl = plines && plines.game;
         if (proj.winMetric >= catTh('winner')) tlocks.push({ cat: 'winner', gm: gm, desc: 'winner ' + proj.winAb, metric: proj.winMetric, px: pgl ? (proj.winAb === g.home.abbr ? pgl.mlHome : pgl.mlAway) : null });
@@ -1951,6 +2000,16 @@ async function runCronGrade(){
         } catch (e){ clog('learned picks warn: ' + e.message); }
         await sleep(60);
       }
+      /* Keep tonight's PRE-GAME lines and prices: once a game ends ESPN returns only
+         one anchor rung per ladder, so a post-game read loses the real prices the
+         picks were made (and bet) at. One read + one write per run. */
+      try {
+        if (Object.keys(tnight).length && fbReady()){
+          const cur = (await fbRead(FB_DKP, tdate)) || {}, games = Object.assign({}, cur.games || {});
+          for (const id in tnight) games[id] = tnight[id];
+          await fbWrite(FB_DKP, tdate, { date: tdate, games: games });
+        }
+      } catch (e){ clog('pre-game lines save skipped: ' + e.message); }
       /* A game that has started keeps the picks it was published with: DraftKings'
          number changes at tip-off, so re-working it later gave a different list
          than the one members saw (and may have bet). */
@@ -2050,6 +2109,12 @@ function unitsFromRecord(rec, proj){
 // Bet AGAINST DraftKings: emit graded vs-DK units when a DK line snapshot exists
 // for this game. ML value = we take our pick only when our win prob beats DK's
 // implied price (a real edge). Total/Spread = our lean vs DK's posted line.
+/* DraftKings' price for one side from the stored game snapshot's full ticket
+   (the same pull — no extra request); undefined when it isn't there. */
+function snapPx(e, mkt, name, point){
+  const o = e && e.raw && (e.raw[mkt] || []).find(function(x){ return x.n === name && (point == null || x.pt === point); });
+  return o && o.p != null ? +o.p : undefined;
+}
 function dkUnitsFromRecord(rec, proj, snap){
   const units = [];
   if (!snap || !snap.games) return units;
@@ -2071,13 +2136,13 @@ function dkUnitsFromRecord(rec, proj, snap){
   if (e.total != null && aTot !== e.total){
     const lean = proj.total > e.total ? 'OVER' : 'UNDER';
     const hit = lean === 'OVER' ? aTot > e.total : aTot < e.total;
-    units.push({ cat: 'dkTotal', metric: sideChance(proj.total, e.total, proj.sigTotal || SIGMA_TOTAL_PRIOR).conf, hit: hit, game: gm,
+    units.push({ cat: 'dkTotal', metric: sideChance(proj.total, e.total, proj.sigTotal || SIGMA_TOTAL_PRIOR).conf, hit: hit, game: gm, px: snapPx(e, 'totals', lean === 'OVER' ? 'Over' : 'Under', e.total),
       desc: lean + ' ' + e.total + ' (proj ' + proj.total + ') \u2192 ' + aTot });
   }
   if (e.spreadHome != null){
     const homeCovers = actHomeMargin > -e.spreadHome;
     const ourPickHome = proj.margin > -e.spreadHome;
-    units.push({ cat: 'dkSpread', metric: coverChance(proj.margin, e.spreadHome).conf, hit: ourPickHome === homeCovers, game: gm,
+    units.push({ cat: 'dkSpread', metric: coverChance(proj.margin, e.spreadHome).conf, hit: ourPickHome === homeCovers, game: gm, px: snapPx(e, 'spreads', ourPickHome ? e.home : e.away, ourPickHome ? e.spreadHome : -e.spreadHome),
       desc: 'ATS ' + (ourPickHome ? rec.home.ab : rec.away.ab) + ' (DK ' + e.spreadHome + ') \u2192 ' + (homeCovers ? rec.home.ab : rec.away.ab) });
   }
   return units;
@@ -2323,6 +2388,7 @@ const PX_TYPES = { 'Total Points': ['pts', 'tot'], 'Total Rebounds': ['reb', 'to
   'Steals Milestones': ['stl', 'ms'], 'Blocks Milestones': ['blk', 'ms'] };
 const DKP_CAT = { pts: 'dkPts', reb: 'dkReb', ast: 'dkAst', tpm: 'dkThr', stl: 'dkStl', blk: 'dkBlk' };
 const DKP_STAT = { dkPts: 'pts', dkReb: 'reb', dkAst: 'ast', dkThr: 'tpm', dkStl: 'stl', dkBlk: 'blk' };
+const DKP_CAT_SET = { dkPts: 1, dkReb: 1, dkAst: 1, dkThr: 1, dkStl: 1, dkBlk: 1 };
 const DKP_WORD = { pts: 'points', reb: 'rebounds', ast: 'assists', tpm: 'threes', stl: 'steals', blk: 'blocks' };
 /* ESPN keeps DraftKings' last LIVE (in-game) number on a prop once its game
    starts, so a finished game's "current" line can already know the result.
@@ -2338,9 +2404,9 @@ async function espnTipTime(sport, eid){
 function dkPreGame(it, tip, milestone){
   const o = (it.odds && it.odds.american) || {};
   let after = !tip || !!(it.lastUpdated && String(it.lastUpdated) > tip);
-  // A milestone's current rung can be mislabeled (a "2+ rebounds" priced like
-  // his 6+ rung); when the rung moved since open, trust the opening pair.
-  if (milestone && it.open && it.open.target && it.current && it.current.target && +it.open.target.value !== +it.current.target.value) after = true;
+  // A milestone's "open" is one anchor rung shared by the whole ladder, so a
+  // rung that differs from it is normal before tip-off (checked against live
+  // ladders: every rung priced in order); only a post-tip update is live.
   const t = after ? (it.open && it.open.target) : (it.current && it.current.target);
   const line = t ? +t.value : NaN, am = after ? +o.open : +o.value;
   return isFinite(line) ? { line: line, am: isFinite(am) ? am : null, after: after } : null;
@@ -2425,8 +2491,12 @@ async function fetchDkProps(eid){
 function espnGameLines(rec, lines){
   const gl = lines && lines.game;
   if (!gl) return null;
+  // prices in the snapshot's own shape, so graded picks carry what they paid
+  const raw = {};
+  if (gl.totO != null || gl.totU != null) raw.totals = [{ n: 'Over', p: gl.totO, pt: gl.total }, { n: 'Under', p: gl.totU, pt: gl.total }];
+  if (gl.spH != null || gl.spA != null) raw.spreads = [{ n: 'H', p: gl.spH, pt: gl.spreadHome }, { n: 'A', p: gl.spA, pt: gl.spreadHome != null ? -gl.spreadHome : null }];
   return { gm: rec.away.ab + '@' + rec.home.ab, mlHome: gl.mlHome, mlAway: gl.mlAway, spreadHome: gl.spreadHome, total: gl.total,
-    favAb: gl.homeFav ? rec.home.ab : rec.away.ab };
+    favAb: gl.homeFav ? rec.home.ab : rec.away.ab, home: 'H', away: 'A', raw: raw };
 }
 /** A finished slate's lines: stored once, fetched only for games not stored yet. */
 async function dkPropsForDate(d, eids){
@@ -2707,10 +2777,12 @@ function saveGateSummary(){
     if (c.pn >= 0.9 * c.n){ c.per100 = Math.round(1000 * c.won / c.pn) / 10; c.px = avgLine(c.dec, c.pn); }
     // what the WINNING picks paid on average (needs 20+ priced winners to say)
     if (c.pwn >= 20) c.pxWin = avgLine(c.decW, c.pwn); else delete c.pwn;
-    delete c.dec; delete c.decW;
+    delete c.dec; delete c.decW; delete c.won;
   }
   top.forEach(function(e){ for (const k in cats) if (agg[k] && agg[k].label === e.label && cats[k].px != null) e.px = cats[k].px; });
-  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null, bars: state.bars || {}, props: ENG.propRecord(flatUnits(), catTh('lrnSafe')) };
+  const summary = { t: new Date().toISOString(), all: { hit: agg.allLocks.hit, n: agg.allLocks.n }, top: top, cats: cats, lrnTh: state.lrnAutoTh != null ? state.lrnAutoTh : null, bars: state.bars || {}, props: ENG.propRecord(flatUnits(), catTh('lrnSafe')),
+    // each player-prop card's groups (Over assists, Under assists …) with their own record at the bet line
+    cardTypes: ENG.typeRecord(flatUnits(), function(u){ return !!DKP_CAT_SET[u.cat] && unitQualifies(u); }) };
   try { localStorage.setItem('hiq_gate', JSON.stringify(summary)); } catch (e) {}
   if (fbReady()){ fbWrite(FB_NS, 'allTime', summary).catch(function(){}); }
   return summary;
@@ -3116,7 +3188,7 @@ function renderGameDetail(id, summary){
   let recData = null;
   if (g && g.completed){
     try {
-      if (hasRecord(id)) recData = JSON.parse(localStorage.getItem(recKey(id)));
+      if (hasRecord(id)) recData = loadRecord(id);
       else {
         recData = parseGameRecord(summary, state.slate ? state.slate.date : todayPT());
         if (recData && recData.players.length && saveRecord(recData)) logEvent('info', 'data', 'recorded ' + id + ' from detail view');
@@ -3258,16 +3330,16 @@ function mybStripHtml(){
 
 const NB_META = {
   winner:    { tag: 'WINNER',           what: 'our pick wins the game', th: 'winner', mkt: 'winner' },
-  dkTeamPts: { tag: 'DK TEAM POINTS O/U', what: 'our over/under side of DraftKings’ team total wins', th: 'dkprops', dk: true },
-  dkPts:     { tag: 'DK PLAYER POINTS O/U',   what: 'our over/under side of DraftKings’ points line wins', th: 'dkprops', dk: true },
-  dkReb:     { tag: 'DK PLAYER REBOUNDS O/U', what: 'our over/under side of DraftKings’ rebounds line wins', th: 'dkprops', dk: true },
-  dkAst:     { tag: 'DK PLAYER ASSISTS O/U',  what: 'our over/under side of DraftKings’ assists line wins', th: 'dkprops', dk: true },
-  dkThr:     { tag: 'DK PLAYER THREES O/U',   what: 'our over/under side of DraftKings’ threes line wins', th: 'dkprops', dk: true },
-  dkStl:     { tag: 'DK PLAYER STEALS O/U',   what: 'our over/under side of DraftKings’ steals line wins', th: 'dkprops', dk: true },
-  dkBlk:     { tag: 'DK PLAYER BLOCKS O/U',   what: 'our over/under side of DraftKings’ blocks line wins', th: 'dkprops', dk: true },
-  dkML:      { tag: 'DK MONEYLINE VALUE', what: 'our pick wins where our odds beat DraftKings’ implied price', th: 'dk', dk: true },
-  dkTotal:   { tag: 'DK TOTAL O/U',     what: 'our OVER/UNDER lean beats DraftKings’ posted total', th: 'dk', dk: true },
-  dkSpread:  { tag: 'DK SPREAD ATS',    what: 'our side covers DraftKings’ posted spread', th: 'dk', dk: true }
+  dkTeamPts: { tag: 'TEAM POINTS O/U', what: 'our over/under side of DraftKings’ team total wins', th: 'dkprops', dk: true },
+  dkPts:     { tag: 'PLAYER POINTS O/U',   what: 'our over/under side of DraftKings’ points line wins', th: 'dkprops', dk: true },
+  dkReb:     { tag: 'PLAYER REBOUNDS O/U', what: 'our over/under side of DraftKings’ rebounds line wins', th: 'dkprops', dk: true },
+  dkAst:     { tag: 'PLAYER ASSISTS O/U',  what: 'our over/under side of DraftKings’ assists line wins', th: 'dkprops', dk: true },
+  dkThr:     { tag: 'PLAYER THREES O/U',   what: 'our over/under side of DraftKings’ threes line wins', th: 'dkprops', dk: true },
+  dkStl:     { tag: 'PLAYER STEALS O/U',   what: 'our over/under side of DraftKings’ steals line wins', th: 'dkprops', dk: true },
+  dkBlk:     { tag: 'PLAYER BLOCKS O/U',   what: 'our over/under side of DraftKings’ blocks line wins', th: 'dkprops', dk: true },
+  dkML:      { tag: 'MONEYLINE VALUE', what: 'our pick wins where our odds beat DraftKings’ implied price', th: 'dk', dk: true },
+  dkTotal:   { tag: 'TOTAL O/U',     what: 'our OVER/UNDER lean beats DraftKings’ posted total', th: 'dk', dk: true },
+  dkSpread:  { tag: 'SPREAD ATS',    what: 'our side covers DraftKings’ posted spread', th: 'dk', dk: true }
 };
 function nbName(n, tok){ return '<b class="nbname" data-tok="' + tok + '" style="cursor:pointer;border-bottom:1px dotted var(--muted)">' + esc(n) + '</b>'; }
 function nbMark(ok, extra){ if (ok == null) return ''; return ' <span class="' + (ok ? 'rate-good' : 'rate-bad') + '">' + (extra != null ? esc(String(extra)) + ' ' : '') + (ok ? '✓' : '✗') + '</span>'; }
@@ -3284,7 +3356,7 @@ function nbRows(k){
   for (const g of projected){
     const proj = state.projections[g.id];
     let recD = null;
-    if (g.completed){ try { recD = hasRecord(g.id) ? JSON.parse(localStorage.getItem(recKey(g.id))) : null; } catch (e) {} }
+    if (g.completed){ recD = loadRecord(g.id); }
     const gm = g.away.abbr + '@' + g.home.abbr;
     const scored = recD && recD.home.pts != null && recD.away.pts != null;
     if (k === 'winner'){
@@ -3432,7 +3504,6 @@ function renderBets(){
   let html = '<div class="card" style="border-color:rgba(255,93,93,.35)">' +
     '<div style="font-size:.62rem;font-weight:800;letter-spacing:.2em;color:#ff5d5d;text-transform:uppercase">' + kick + '</div>' +
     '<div style="font-weight:900;font-size:1.35rem;letter-spacing:-.01em;margin:3px 0 1px">' + jumpHtml(ds, 'nbjump', addDays(todayPT(), -370), addDays(todayPT(), 1), pretty) + '</div>' +
-    '<div class="small muted">The Key · every pick graded walk-forward</div>' +
     '<div style="display:flex;gap:8px;margin-top:10px">' +
       '<button class="nbnav" data-n="-1" style="' + btn + '">‹ prev day</button>' +
       (ds !== today ? '<button class="nbnav" data-n="0" style="' + btn + ';border-color:rgba(255,93,93,.5);color:#ff5d5d;font-weight:800">today</button>' : '') +
@@ -3489,7 +3560,12 @@ function renderBets(){
           '<div style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:' + (worth ? '#ff5d5d' : 'var(--muted,#8593a1)') + '">' + meta.tag + ' <span class="muted" style="font-weight:600;font-size:.66rem">' + (open ? '▴' : '▾') + '</span></div>' +
           (rate ? '<span class="small" style="color:' + (worth ? 'var(--green,#39d98a)' : 'var(--muted,#8593a1)') + '"><b>' + rate.pct + '%</b> · ' + rate.hit + '/' + rate.n + avgLineHtml(rate) + '</span>' : '<span class="small muted">no record yet</span>') + '</div>' +
       '</div>';
-    if (!open){
+    if (DKP_STAT[k] && typeof ENG !== 'undefined' && ENG.groupedRows){
+      // player props: overs and unders of the stat in their own groups, each with its record (as in every app)
+      html += ENG.groupedRows({ rows: open ? all : locks, ptype: function(r){ return ENG.propType(String(r.html).replace(/<[^>]*>/g, '')); },
+        typeRec: function(t){ return ENG.typeRecOf(CAT_RECORDS && CAT_RECORDS.cardTypes, t); }, rowHtml: nbRowHtml,
+        below: function(r){ return r.grade < th; }, accent: '#ff5d5d', esc: esc, empty: 'Nothing today' });
+    } else if (!open){
       if (locks.length) html += locks.map(function(r){ return nbRowHtml(r, false); }).join('');
       else html += '<div class="small muted" style="padding:3px 0">Nothing today</div>';
     } else {
@@ -3499,7 +3575,7 @@ function renderBets(){
         let pre = '';
         if (!q && !lineDrawn){
           lineDrawn = true;
-          pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.6rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + th + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
+          pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.6rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + Math.ceil(th) + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
         }
         return pre + nbRowHtml(r, !q);
       }).join('');
@@ -3722,7 +3798,7 @@ function renderSettings(){
       thRow('dkprops', 'Player props & team points vs DK (chance of the over/under side)') +
       thRow('lrnSafe', 'Player props \u00b7 most likely (chance of the side)') +
       thRow('lrnValue', 'Player props \u00b7 bigger payout (chance above what DK\u2019s price needs)') +
-      '<div class="small muted" style="margin-top:6px">Raising these means fewer, stronger locks \u2014 the honest lever toward the 85% target. Any change re-grades every stored unit instantly.</div></div>' +
+      '<div class="small muted" style="margin-top:6px">Raising these means fewer, stronger locks \u2014 the honest lever toward the 80% target. Any change re-grades every stored unit instantly.</div></div>' +
 
     '<div class="card"><h2>Projection tolerances (Model Lab only)</h2><div class="small muted" style="margin-bottom:4px">How close a projection must land to count as accurate when the Lab tunes the model. These are not bets and no record shown to members uses them.</div>' +
       tolRow('pts', '\u00b1 points (game total / team pts)') +
@@ -3764,7 +3840,7 @@ function renderSettings(){
       '<div id="dkQuotaLine" class="small muted" style="margin-top:4px">Game lines only \u2014 one bulk call (3 credits). Player props deliberately skipped on the shared 500/mo key; props come from our model.</div></div>' +
 
     '<div class="card"><h2>Diagnostics</h2>' +
-      '<div class="small">Built records: <b>' + countKeys(/^hiq_v\d+_rec_/) + '</b> \u00b7 day markers: ' + countKeys(/^hiq_v\d+_day_/) + ' \u00b7 URL cache: ' + countKeys(/^hiq_v\d+_https?:/) + ' \u00b7 ' + CACHE_VERSION + '</div>' +
+      '<div class="small">Built records: <b>' + RS.keys().length + '</b> \u00b7 day markers: ' + countKeys(/^hiq_v\d+_day_/) + ' \u00b7 URL cache: ' + countKeys(/^hiq_v\d+_https?:/) + ' \u00b7 ' + CACHE_VERSION + '</div>' +
       '<div class="row" style="margin-top:8px"><button class="btn ghost" id="clearUrlBtn">Clear URL cache</button>' +
       '<button class="btn ghost" id="delDataBtn">Delete built data</button></div>' +
       '<div class="row" style="margin-top:8px"><button class="btn ghost" id="logBtn">View log</button></div>' +
@@ -4043,7 +4119,7 @@ function boot(){
   logEvent('info', 'boot', APP.name + ' v' + APP.version + ' ready \u2014 cloud sync starting');
   setTimeout(function(){ autoCloudSync(); }, 60); // mandatory, non-blocking, quiet when in sync
 }
-document.addEventListener('DOMContentLoaded', boot);
+document.addEventListener('DOMContentLoaded', function(){ RS.load().then(boot, boot); });
 </script>
 
 <script>window.__APPKEY='nba';</script>

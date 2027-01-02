@@ -17,7 +17,7 @@
 <title>Diamond IQ Premium</title>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
-<script src="./learner.js?v=12"></script>
+<script src="./learner.js?v=13"></script>
 <style>
 :root{
   --bg:#0B0E14; --card:#131824; --card2:#1A2130; --bdr:#232B3D;
@@ -132,7 +132,6 @@ footer{padding:20px 16px;font-size:.62rem;color:var(--mt2);line-height:1.6;borde
   <div class="hrow">
     <div>
       <h1>DIAMOND IQ <span>PREMIUM</span></h1>
-      <div class="sub">WHO GETS A HIT TODAY — AND WHY</div>
     </div>
     <div class="hstats">
       <div class="hstat"><div class="hs-l">LOCK ALL-TIME</div><div class="hs-v" id="hsAll">—</div><div class="hs-n" id="hsAllN"></div></div>
@@ -2377,7 +2376,7 @@ function drawResultsList(){
   let head='';
   if(RM==='hits'||RM==='hr'||RM==='kB'||RM==='bbB'){
     let h=0,n=0;shown.forEach(d=>{const o=days[d][RM];if(o){h+=o.h;n+=o.n;}});
-    head=n?`<b>${Math.round(h/n*100)}%</b> (${h}/${n})${RM==='hits'?' <span class="goal">· goal 85%</span>':''}`:'no graded picks yet';
+    head=n?`<b>${Math.round(h/n*100)}%</b> (${h}/${n})${RM==='hits'?' <span class="goal">· goal 80%</span>':''}`:'no graded picks yet';
   }else{
     let w=0,l=0,p=0;shown.forEach(d=>{const o=days[d][RM];if(o){w+=o.w;l+=o.l;p+=o.p;}});
     head=(w+l)?`<b>${w}-${l}${p?'-'+p+'P':''}</b> (${Math.round(w/(w+l)*100)}%) vs DK`:'no leaned picks yet';
@@ -2794,14 +2793,6 @@ function renderBetsView(){
   let html=`<div style="background:var(--card,#141a24);border:1px solid rgba(255,93,93,.35);border-radius:13px;padding:15px 16px 12px;margin:0 12px 11px">
     <div style="font-size:.6rem;font-weight:800;letter-spacing:.2em;color:var(--rd,#ff5d5d);text-transform:uppercase">${kick}</div>
     <div style="font-weight:900;font-size:1.35rem;letter-spacing:-.01em;margin:3px 0 1px">${jumpHtml(dShown,'pbjump',addDays(todayStr(),-370),addDays(todayStr(),1),pretty)}</div>
-    <div style="font-size:.68rem;color:var(--mt)">Diamond IQ Premium · every pick graded walk-forward</div>
-    <div style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:11px;border-top:1px solid var(--bdr);padding-top:9px;font-size:.66rem;color:var(--mt)">
-      <span><b style="color:var(--rd,#ff5d5d)">##</b> = confidence grade</span>
-      <span>ranked by real success rate</span>
-      <span>tap a <b style="color:var(--tx)">name</b> — why</span>
-      <span>tap a <b style="color:var(--tx)">card</b> — bet line</span>
-      <span><b style="color:var(--gn,#39d98a)">+u</b> = real profit, flat 1-unit bets at DK prices (std -110 only where no price was stored)</span>
-    </div>
     <div style="display:flex;gap:8px;margin-top:10px">
       <button class="pbnav" data-n="-1" style="flex:1;background:var(--card2,#182231);border:1px solid var(--bdr);color:var(--tx);border-radius:9px;padding:7px 0;font-size:.66rem;font-weight:700;cursor:pointer">‹ prev day</button>
       ${PB.date?'<button class="pbnav" data-n="0" style="flex:1;background:var(--card2,#182231);border:1px solid rgba(255,93,93,.5);color:var(--rd,#ff5d5d);border-radius:9px;padding:7px 0;font-size:.66rem;font-weight:800;cursor:pointer">today</button>':''}
@@ -2853,7 +2844,7 @@ function renderBetsView(){
         const q=pbQualifies(m,x);
         let pre='';
         if(!q&&!lineDrawn){lineDrawn=true;
-          pre=`<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed var(--rd,#ff5d5d)"></div><span style="font-size:.56rem;font-weight:800;letter-spacing:.08em;color:var(--rd,#ff5d5d);white-space:nowrap">BET LINE · ${th}${meta.kind==='edge'?' edge':''} — bet above, skip below</span><div style="flex:1;border-top:2px dashed var(--rd,#ff5d5d)"></div></div>`;}
+          pre=`<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed var(--rd,#ff5d5d)"></div><span style="font-size:.56rem;font-weight:800;letter-spacing:.08em;color:var(--rd,#ff5d5d);white-space:nowrap">BET LINE · ${Math.ceil(th)}${meta.kind==='edge'?' edge':''} — bet above, skip below</span><div style="flex:1;border-top:2px dashed var(--rd,#ff5d5d)"></div></div>`;}
         return pre+pbRowHtml(m,x,!q,Dt.res,dShown);
       }).join('');
       if(!lineDrawn)html+=`<div style="font-size:.64rem;color:var(--mt2);padding:3px 0 0">Everyone shown clears the bet line.</div>`;
@@ -3662,7 +3653,13 @@ function plrnWire(el){
         finally{ storeResults=_sr; }
         await computeSuccessStats();
         /* LEARNED PROPS: never allowed to fail the grading run. */
-        try{ await plrnPass(m=>console.log('[premium] '+m)); }catch(e){ console.log('[premium] learner skipped: '+(e&&e.message||e)); }
+        /* No MLB games today and nothing graded this run (the offseason): skip it. Each
+           pass re-reads the whole hit history from Firebase, hundreds of reads an hour
+           with nothing new to learn. */
+        let mlbToday=1;
+        try{ const sb=await plrnJSON('https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard?dates='+todayStr().replace(/-/g,'')); mlbToday=sb&&Array.isArray(sb.events)?sb.events.length:1; }catch(e){}
+        if(!gradedN&&!mlbToday) console.log('[premium] learner skipped: no MLB games today');
+        else try{ await plrnPass(m=>console.log('[premium] '+m)); }catch(e){ console.log('[premium] learner skipped: '+(e&&e.message||e)); }
         /* VERIFY, don't trust: yesterday must be in the summary now, unless
            MLB simply had no games. A miss is a loud named failure. */
         const yd=addDays(todayStr(),-1);
@@ -3875,7 +3872,7 @@ function plrnWire(el){
     let head;
     if(MKT==='hits'||MKT==='hr'){
       let h=0,n=0;dates.forEach(d=>{const o=SUMMARY[d]&&SUMMARY[d][MKT];if(o){h+=o.h||0;n+=o.n||0;}});
-      head=n?`<b>${Math.round(h/n*100)}%</b> (${h}/${n})${MKT==='hits'?' <span class="goal">· goal 85%</span>':''}`:'no graded picks yet';
+      head=n?`<b>${Math.round(h/n*100)}%</b> (${h}/${n})${MKT==='hits'?' <span class="goal">· goal 80%</span>':''}`:'no graded picks yet';
     }else{
       let W=0,L=0,P=0;dates.forEach(d=>{const o=SUMMARY[d]&&SUMMARY[d][MKT];if(o){W+=o.w||0;L+=o.l||0;P+=o.p||0;}});
       head=(W+L)?`<b>${W}-${L}${P?'-'+P+'P':''}</b> (${Math.round(W/(W+L)*100)}%) vs DK`:'no leaned picks yet';

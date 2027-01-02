@@ -232,7 +232,7 @@ ENG.sectionHtml = function(o){
     '<span style="font-size:.76rem;font-weight:800;letter-spacing:.08em;color:' + A + '">PLAYER PROPS <span class="muted" style="font-size:.66rem">' + (panelOpen ? '\u25b4' : '\u25be') + '</span></span>' +
     (L && L.models ? '<span style="font-size:.8rem">' + recTxt('lrnSafe') + '</span>' : '') + '</div>';
   if (!panelOpen) return h + '</div>';
-  if (!L || !L.models || !Object.keys(L.models).length) return h + '<div class="small muted" style="margin-top:6px">' + (o.loadingModel ? 'Loading\u2026' : 'Coming soon') + '</div></div>';
+  if (!L || !L.models || !Object.keys(L.models).length) return h + '<div class="small muted" style="margin-top:6px">' + (o.loadingModel ? 'Loading\u2026' : 'Nothing today') + '</div></div>';
   const tabBtn = (k, cat, name) => {
     const on = tab === k;
     return '<div' + (on ? '' : ' class="lrnhead" data-k="value"') + ' style="flex:1;cursor:pointer;text-align:center;padding:7px 4px;border-radius:9px;border:1px solid ' + (on ? A : 'rgba(255,255,255,.12)') + ';' + (on ? 'background:' + A + '22' : 'opacity:.7') + '">' +
@@ -266,7 +266,7 @@ ENG.sectionHtml = function(o){
     h += groups.map(g => {
       const tr = o.typeRec ? o.typeRec(g.t) : null;
       const typeOk = !(tr && tr.n >= 20 && tr.pct < ENG.TARGET);   // a prop type with its own record must clear the target on it
-      const recHtml = tr && tr.n ? '<span style="font-weight:700;color:' + (tr.pct >= ENG.TARGET ? 'var(--green,#39d98a)' : 'var(--muted,#8b96a5)') + '">' + tr.pct + '% \u00b7 ' + tr.n + '</span>' : '';
+      const recHtml = tr && tr.n >= 20 ? '<span style="font-weight:700;color:' + (tr.pct >= ENG.TARGET ? 'var(--green,#39d98a)' : 'var(--muted,#8b96a5)') + '">' + tr.pct + '% \u00b7 ' + tr.n + '</span>' : '';
       const body = g.rows.map((c, i) => (i === 5 ? '<details class="lrnmore"><summary style="list-style:none;cursor:pointer;padding:6px 0 2px;border-top:1px solid rgba(255,255,255,.07);font-size:.72rem;font-weight:700;color:' + A + '">+' + (g.rows.length - 5) + ' more \u25be</summary>' : '') + row(c, isLock(c) && typeOk, Math.round(100 * c.ch) >= o.th.safe)).join('') + (g.rows.length > 5 ? '</details>' : '');
       return '<div style="margin-top:8px"><div style="display:flex;justify-content:space-between;align-items:baseline;font-size:.72rem;font-weight:800;letter-spacing:.04em;padding:2px 0 3px">' +
         '<span>' + esc(g.t) + '</span>' + recHtml + '</div>' + body + '</div>';
@@ -308,7 +308,9 @@ ENG.lineTxt = a => a == null ? '' : (a > 0 ? '+' + a : '\u2212' + Math.abs(a));
 ENG.preGame = function(it, tip, milestone){
   const o = (it.odds && it.odds.american) || {};
   let after = !tip || !!(it.lastUpdated && String(it.lastUpdated) > tip);
-  if (milestone && it.open && it.open.target && it.current && it.current.target && +it.open.target.value !== +it.current.target.value) after = true;
+  // (a milestone's "open" is one anchor rung shared by every rung of the ladder,
+  //  so a rung that differs from it is normal before tip-off, not a sign of a
+  //  live number — treating it as one threw away every rung's real price)
   const t = after ? (it.open && it.open.target) : (it.current && it.current.target);
   const line = t ? +t.value : NaN, am = after ? +o.open : +o.value;
   return isFinite(line) ? { line: line, am: isFinite(am) ? am : null, after: after } : null;
@@ -357,13 +359,45 @@ ENG.orderGroups = function(groups, score){
   return groups.sort((a, b) => { const A = ENG.propSortKey(a.t), B = ENG.propSortKey(b.t);
     return (best[B[0]] - best[A[0]]) || (A[0] < B[0] ? -1 : A[0] > B[0] ? 1 : 0) || (A[1] - B[1]) || (A[2] - B[2]); });
 };
+/* Record per prop type (side + stat) for any graded units pred() keeps:
+   { "Under assists": { hit, n } } — the card groups' records. */
+ENG.typeRecord = function(units, pred){
+  const out = {};
+  for (const u of units){ if (u.hit == null || !pred(u)) continue;
+    const k = ENG.propType(u.desc); if (!k) continue; const a = out[k] = out[k] || { hit: 0, n: 0 }; a.n++; if (u.hit) a.hit++; }
+  return out;
+};
+/* A prop card's rows grouped by prop type (side + stat: "Under assists"), each
+   group with its own record, 5 rows then "+N more" — the same in every app.
+   o: rows, ptype(row) -> type, typeRec(type) -> {pct,n}|null, rowHtml(row, grey),
+   below(row) -> under the bet line, accent, esc, empty. A type with its own
+   record (20+) under the target is grayed: the same rule as the props panel. */
+ENG.groupedRows = function(o){
+  const groups = [], by = {};
+  o.rows.forEach(r => { const t = o.ptype(r) || 'Other'; if (!by[t]){ by[t] = { t, rows: [] }; groups.push(by[t]); } by[t].rows.push(r); });
+  ENG.orderGroups(groups, g => Math.max.apply(null, g.rows.map(r => r.grade)));
+  if (!groups.length) return '<div style="font-size:.7rem;opacity:.45;padding:3px 0">' + (o.empty || 'Nothing today') + '</div>';
+  return groups.map(g => {
+    const tr = o.typeRec ? o.typeRec(g.t) : null, real = tr && tr.n >= 20, ok = !(real && tr.pct < ENG.TARGET);
+    const head = '<div style="display:flex;justify-content:space-between;align-items:baseline;font-size:.7rem;font-weight:800;margin:8px 0 1px"><span>' + o.esc(g.t) + '</span>' +
+      (real ? '<span style="color:' + (tr.pct >= ENG.TARGET ? 'var(--green,#3fd97a)' : 'rgba(255,255,255,.45)') + '">' + tr.pct + '% \u00b7 ' + tr.n + '</span>' : '') + '</div>';
+    const body = g.rows.map((r, i) => (i === 5 ? '<details class="grpmore"><summary style="list-style:none;cursor:pointer;padding:5px 2px;border-top:1px solid rgba(255,255,255,.07);font-size:.68rem;font-weight:700;color:' + (o.accent || '#ff5d5d') + '">+' + (g.rows.length - 5) + ' more \u25be</summary>' : '') +
+      o.rowHtml(r, !ok || o.below(r))).join('') + (g.rows.length > 5 ? '</details>' : '');
+    return head + body;
+  }).join('');
+};
 /* Learned-prop record split by prop type, at the props bar: { type: {hit, n} }. */
 ENG.propRecord = function(units, th){
   const out = {};
   for (const u of units){ if (u.cat !== 'lrnSafe' || u.hit == null || !(u.metric >= th)) continue;
     const k = ENG.propType(u.desc); if (!k) continue; const a = out[k] = out[k] || { hit: 0, n: 0 }; a.n++;
+    if (u.px != null && isFinite(+u.px)){ a.pn = (a.pn || 0) + 1; a.won = (a.won || 0) + (u.hit ? ENG.pay(+u.px) : -1); }
     if (u.hit){ a.hit++; if (u.px != null && isFinite(+u.px)){ a.pwn = (a.pwn || 0) + 1; a.dw = (a.dw || 0) + 1 + ENG.pay(+u.px); } } }
-  // what the winning picks of each type paid on average (20+ priced winners)
-  for (const k in out){ const a = out[k]; if (a.pwn >= 20) a.pxWin = ENG.avgLine(a.dw, a.pwn); else delete a.pwn; delete a.dw; }
+  // what the winning picks of each type paid on average (20+ priced winners), and
+  // profit per $100 once (nearly) every graded pick of the type carries its price
+  for (const k in out){ const a = out[k];
+    if (a.pwn >= 20) a.pxWin = ENG.avgLine(a.dw, a.pwn); else delete a.pwn;
+    if (a.pn >= 20 && a.pn >= 0.9 * a.n) a.per100 = Math.round(1000 * a.won / a.pn) / 10;
+    delete a.dw; delete a.won; delete a.pn; }
   return out;
 };

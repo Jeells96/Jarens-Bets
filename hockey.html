@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <script src="./edgefs.js?v=1"></script>
 <script src="./homescreen.js?v=1"></script><!-- Home Screen only: must stay the first script -->
-<script src="./learner.js?v=12"></script>
+<script src="./learner.js?v=13"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -105,6 +105,8 @@ const CAT_META = {
   p1:     { label: '1st Period Total ±T', th: 'lines',  short: '1st per.', hide: true },
   goal:   { label: 'Goal Scorers',        th: 'props',  short: 'Goal' },
   point:  { label: 'Point Scorers',       th: 'props',  short: 'Point' },
+  // 2+ points: only where DraftKings posts a two-way Over/Under 1.5 (stars), at about even money
+  point2: { label: '2+ Points (DK O 1.5)', th: 'point2', short: '2+ pts' },
   dkML:   { label: 'vs DK · ML value',    th: 'dk',     short: 'DK ML' },
   dkTotal:{ label: 'vs DK · Total O/U',   th: 'dk',     short: 'DK Tot' },
   dkPuck: { label: 'vs DK · Puck Line',   th: 'dk',     short: 'DK Puck' },
@@ -166,7 +168,11 @@ async function fetchDkLines(eid){
     if (!m) continue;
     if (t[1] === 'yes'){
       const o = (it.odds && it.odds.american) || {}, after = !tip || !!(it.lastUpdated && String(it.lastUpdated) > tip), am = after ? +o.open : +o.value;
-      if (isFinite(am)) ((px[m[1]] = px[m[1]] || {}).g = px[m[1]].g || {}).ms = [{ line: 0.5, o: am, oOpen: isFinite(+o.open) ? +o.open : null, openLine: 0.5 }];
+      if (isFinite(am)){   // the anytime price is the 0.5 rung; the rest of the goal ladder stays
+        const G = ((px[m[1]] = px[m[1]] || {}).g = px[m[1]].g || {});
+        G.ms = (G.ms || []).filter(function(x){ return x.line !== 0.5; });
+        G.ms.unshift({ line: 0.5, o: am, oOpen: isFinite(+o.open) ? +o.open : null, openLine: 0.5 });
+      }
     } else ENG.addPx(px, seen, m[1], t[0], t[1], it, tip);
   }
   if (Object.keys(px).length) out.px = px;
@@ -228,7 +234,7 @@ function dkP1Unit(rec, proj, lines){
     desc: c.side + ' ' + lines.p1 + ' 1st-period goals (proj ' + proj.p1 + ') → ' + a1 };
 }
 const TOL_KEY_BY_CAT = { total: 'goals', p1: 'p1' };
-const LOCK_DEFAULTS = { winner: 58, lines: 0, props: 40, dk: 0, dkou: 70, lrnSafe: 85, lrnValue: 5 };  // dkou: over/unders vs DK lines
+const LOCK_DEFAULTS = { winner: 58, lines: 0, props: 40, dk: 0, dkou: 70, lrnSafe: 85, lrnValue: 5, point2: 38 };   // point2 38 ≈ a 1+ point chance of 74  // dkou: over/unders vs DK lines
 const TOL_DEFAULTS = { goals: 1, p1: 1 };
 const HOME_BUMP = 0.12;   // home-ice goals bump
 const PYTH_EX = 2.2;      // hockey Pythagorean exponent
@@ -422,16 +428,21 @@ async function fbListColRaw(col){
 }
 const REC_PREFIX = 'ice_recs_';   // one localStorage key per date
 function loadRecs(date){
+  if (MEMRECS[date]) return MEMRECS[date];
   try { return JSON.parse(localStorage.getItem(REC_PREFIX + date) || 'null'); } catch (e){ return null; }
 }
 function saveRecs(date, recs){
-  try { localStorage.setItem(REC_PREFIX + date, JSON.stringify(recs)); return true; } catch (e){ return false; }
+  try { localStorage.setItem(REC_PREFIX + date, JSON.stringify(recs)); delete MEMRECS[date]; return true; }
+  catch (e){ MEMRECS[date] = recs; return true; }   // phone storage full: keep it for this open instead of losing it
 }
+/* History that couldn't be saved because the phone's storage for this site
+   was full: kept for this open, so the app still loads instead of hanging. */
+const MEMRECS = {};
 function allRecDates(){
-  const out = [];
+  const out = Object.keys(MEMRECS);
   for (let i = 0; i < localStorage.length; i++){
     const k = localStorage.key(i);
-    if (k && k.indexOf(REC_PREFIX) === 0) out.push(k.slice(REC_PREFIX.length));
+    if (k && k.indexOf(REC_PREFIX) === 0 && !MEMRECS[k.slice(REC_PREFIX.length)]) out.push(k.slice(REC_PREFIX.length));
   }
   return out.sort();
 }
@@ -614,8 +625,9 @@ function projectGameBase(game, ctx){
       const ptRate = (p.pts + 0.28 * MODEL_W.regressGp) / (p.gp + MODEL_W.regressGp); // regressed points/game
       const pGoal = 1 - Math.exp(-gRate * oppF);
       const pPoint = 1 - Math.exp(-ptRate * oppF);
+      const lamP = ptRate * oppF, p2 = 1 - Math.exp(-lamP) * (1 + lamP);   // 2+ points, same Poisson
       props.push({ pid, name: p.name, ab,
-        goalConf: Math.round(pGoal * 100), pointConf: Math.round(pPoint * 100),
+        goalConf: Math.round(pGoal * 100), pointConf: Math.round(pPoint * 100), point2Conf: Math.round(p2 * 100),
         why: p.g + 'G ' + p.pts + 'P in ' + p.gp + ' GP · ' + (p.toi / p.gp).toFixed(1) + ' min · opp defense ×' + oppF.toFixed(2) });
     }
   }
@@ -827,11 +839,21 @@ function unitsFromRecord(rec, proj, L){
       desc: pr.name + ' anytime goal ' + pr.goalConf + '% → ' + pl[3] + 'G' });
     units.push({ cat: 'point', metric: pr.pointConf, hit: (pl[3] + pl[4]) >= 1, game: gm, px: pxP != null ? pxP : undefined,
       desc: pr.name + ' 1+ point ' + pr.pointConf + '% → ' + (pl[3] + pl[4]) + 'P' });
+    const S2 = PX[pr.pid] && PX[pr.pid].pt;
+    if (S2 && S2.line === 1.5 && S2.o != null && pr.point2Conf != null)
+      units.push({ cat: 'point2', metric: pr.point2Conf, hit: (pl[3] + pl[4]) >= 2, game: gm, px: +S2.o,
+        desc: pr.name + ' 2+ points ' + pr.point2Conf + '% → ' + (pl[3] + pl[4]) + 'P' });
   }
   return units;
 }
 // Bet AGAINST DraftKings when a line snapshot exists: ML value (we take our pick
 // only when our win prob beats DK's implied price) + goal total O/U lean.
+/* DraftKings' price for one side from the stored game snapshot's full ticket
+   (the same pull — no extra request); undefined when it isn't there. */
+function snapPx(e, mkt, name, point){
+  const o = e && e.raw && (e.raw[mkt] || []).find(function(x){ return x.n === name && (point == null || x.pt === point); });
+  return o && o.p != null ? +o.p : undefined;
+}
 function dkUnitsFromRecord(rec, proj, snap){
   const units = [];
   if (!snap || !snap.games) return units;
@@ -852,7 +874,7 @@ function dkUnitsFromRecord(rec, proj, snap){
   if (e.total != null && aTot !== e.total){
     const oc = overUnderChance(proj.total, e.total), lean = oc.side;
     const hit = lean === 'OVER' ? aTot > e.total : aTot < e.total;
-    units.push({ cat: 'dkTotal', metric: oc.conf, hit: hit, game: gm,
+    units.push({ cat: 'dkTotal', metric: oc.conf, hit: hit, game: gm, px: snapPx(e, 'totals', lean === 'OVER' ? 'Over' : 'Under', e.total),
       desc: lean + ' ' + e.total + ' (proj ' + proj.total + ') → ' + aTot });
   }
   // Puck line: projected home margin vs DK's spread (±1.5). Home covers when the
@@ -866,7 +888,8 @@ function dkUnitsFromRecord(rec, proj, snap){
       const hit = pickHome ? margin > line : margin < line;
       const side = pickHome ? rec.home.ab : rec.away.ab;
       const sp = pickHome ? e.spreadHome : -e.spreadHome;
-      units.push({ cat: 'dkPuck', metric: pc.conf, hit: hit, game: gm,
+      const ppx = pickHome ? e.spHomeP : e.spAwayP;
+      units.push({ cat: 'dkPuck', metric: pc.conf, hit: hit, game: gm, px: ppx != null ? ppx : snapPx(e, 'spreads', pickHome ? e.home : e.away, sp),
         desc: side + ' ' + (sp > 0 ? '+' : '') + sp + ' covers (proj margin ' + (Math.round(projMargin * 10) / 10) + ') → ' + margin });
     }
   }
@@ -1145,10 +1168,11 @@ const HB_META = {
   winner: { tag: 'WINNER',           what: 'our pick wins the game', th: 'winner' },
   goal:   { tag: 'GOAL SCORERS',     what: 'the player scores a goal', th: 'props' },
   point:  { tag: 'POINT SCORERS',    what: 'the player records at least one point', th: 'props' },
-  dkML:   { tag: 'DK MONEYLINE VALUE', what: 'our pick wins where our odds beat DraftKings’ implied price', th: 'dk', dk: true },
-  dkTotal:{ tag: 'DK TOTAL O/U',     what: 'our OVER/UNDER lean beats DraftKings’ posted total', th: 'dk', dk: true },
-  dkPuck: { tag: 'DK PUCK LINE',     what: 'our picked side covers the DraftKings puck line', th: 'dk', dk: true },
-  dkP1:   { tag: 'DK 1ST PERIOD O/U', what: 'our over/under side of DraftKings’ 1st-period goals line wins', th: 'dkou', dk: true }
+  point2: { tag: '2+ POINTS',        what: 'the player records two or more points (DraftKings Over 1.5)', th: 'point2', dk: true },
+  dkML:   { tag: 'MONEYLINE VALUE', what: 'our pick wins where our odds beat DraftKings’ implied price', th: 'dk', dk: true },
+  dkTotal:{ tag: 'TOTAL O/U',     what: 'our OVER/UNDER lean beats DraftKings’ posted total', th: 'dk', dk: true },
+  dkPuck: { tag: 'PUCK LINE',     what: 'our picked side covers the DraftKings puck line', th: 'dk', dk: true },
+  dkP1:   { tag: '1ST PERIOD O/U', what: 'our over/under side of DraftKings’ 1st-period goals line wins', th: 'dkou', dk: true }
 };
 function hbName(n, tok){ return '<b class="hbname" data-tok="' + tok + '" style="cursor:pointer;border-bottom:1px dotted var(--dim,#8593a1)">' + esc(n) + '</b>'; }
 function hbMark(ok, extra){ if (ok == null) return ''; return ' <span class="' + (ok ? 'rate-good' : 'rate-bad') + '">' + (extra != null ? esc(String(extra)) + ' ' : '') + (ok ? '✓' : '✗') + '</span>'; }
@@ -1199,6 +1223,18 @@ function hbRows(k){
         const mark = pl ? (k === 'goal' ? pl[3] >= 1 : (pl[3] + pl[4]) >= 1) : null;
         rows.push({ tok: tok, px: ENG.pxFor(plx[pr.pid] && plx[pr.pid][k === 'goal' ? 'g' : 'pt'], 0.5, true), html: hbName(pr.name, tok) + ' — ' + (k === 'goal' ? 'anytime goal' : '1+ point') + hbMark(mark), sub: gm, grade: conf,
           why: 'The model’s odds (' + conf + ') that ' + esc(pr.name) + (k === 'goal' ? ' scores' : ' records a point') + ' — from their season goal/assist rates, line usage and this matchup’s expected goals.' });
+      }
+    } else if (k === 'point2'){
+      const L2 = dkLinesFor(g), plx2 = (L2 && L2.px) || {};
+      const byPid2 = {};
+      if (rec) for (const pl of (rec.players || [])) byPid2[pl[0]] = pl;
+      for (const pr of proj.props){
+        const S2 = plx2[pr.pid] && plx2[pr.pid].pt;
+        if (!S2 || S2.line !== 1.5 || S2.o == null || pr.point2Conf == null) continue;
+        const tok = 'point2|' + g.id + '|' + pr.pid, pl = byPid2[pr.pid];
+        const mark = pl ? (pl[3] + pl[4]) >= 2 : null;
+        rows.push({ tok: tok, px: +S2.o, html: hbName(pr.name, tok) + ' — <b>OVER</b> 1.5 points' + hbMark(mark), sub: gm, grade: pr.point2Conf,
+          why: 'The model’s odds (' + pr.point2Conf + ') that ' + esc(pr.name) + ' records two or more points, against DraftKings’ Over 1.5.' });
       }
     } else if (k === 'dkP1'){
       const lines = dkLinesFor(g);
@@ -1292,7 +1328,6 @@ function renderBets(){
   let h = '<div class="card" style="border-color:rgba(255,93,93,.35)">' +
     '<div style="font-size:.62rem;font-weight:800;letter-spacing:.2em;color:#ff5d5d;text-transform:uppercase">' + kick + '</div>' +
     '<div style="font-weight:900;font-size:1.35rem;letter-spacing:-.01em;margin:3px 0 1px">' + jumpHtml(ds, 'hbjump', addDays(todayPT(), -370), addDays(todayPT(), 1), pretty) + '</div>' +
-    '<div class="small dim">Icing · every pick graded walk-forward</div>' +
     '<div style="display:flex;gap:8px;margin-top:10px">' +
       '<button class="hbnav" data-n="-1" style="' + btn + '">‹ prev day</button>' +
       (ds !== today ? '<button class="hbnav" data-n="0" style="' + btn + ';border-color:rgba(255,93,93,.5);color:#ff5d5d;font-weight:800">today</button>' : '') +
@@ -1354,7 +1389,7 @@ function renderBets(){
         let pre = '';
         if (!q && !lineDrawn){
           lineDrawn = true;
-          pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.6rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + th2 + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
+          pre = '<div style="display:flex;align-items:center;gap:8px;margin:8px 0"><div style="flex:1;border-top:2px dashed #ff5d5d"></div><span style="font-size:.6rem;font-weight:800;letter-spacing:.08em;color:#ff5d5d;white-space:nowrap">BET LINE · ' + Math.ceil(th2) + ' — bet above, skip below</span><div style="flex:1;border-top:2px dashed #ff5d5d"></div></div>';
         }
         return pre + hbRowHtml(r, !q);
       }).join('');
@@ -1842,6 +1877,8 @@ async function runCronGrade(){
           for (const pr of (proj.props || [])){
             if (pr.goalConf >= catTh('goal')) tlocks.push({ cat: 'goal', gm: gm, desc: pr.name + ' (' + pr.ab + ') — anytime goal', metric: pr.goalConf, px: ENG.pxFor(tpx[pr.pid] && tpx[pr.pid].g, 0.5, true) });
             if (pr.pointConf >= catTh('point')) tlocks.push({ cat: 'point', gm: gm, desc: pr.name + ' (' + pr.ab + ') — 1+ point', metric: pr.pointConf, px: ENG.pxFor(tpx[pr.pid] && tpx[pr.pid].pt, 0.5, true) });
+            { const S2 = tpx[pr.pid] && tpx[pr.pid].pt;
+              if (S2 && S2.line === 1.5 && S2.o != null && pr.point2Conf >= catTh('point2')) tlocks.push({ cat: 'point2', gm: gm, desc: pr.name + ' (' + pr.ab + ') — OVER 1.5 points', metric: pr.point2Conf, px: +S2.o }); }
           }
         }
       }
@@ -1854,6 +1891,16 @@ async function runCronGrade(){
             if (sc >= catTh('lrnSafe')) tlocks.push({ cat: 'lrnSafe', gm: c.r.gm, desc: c.r.name + ' — ' + nlrnPick(c) + ' (DK ' + ENG.fmtPx(c.price) + ')', metric: sc, px: c.price }); }
         }
       } catch (e){ clog('learned locks skipped: ' + e.message); }
+      /* Keep tonight's PRE-GAME lines and prices: once a game ends ESPN returns only
+         one anchor rung per ladder, so a post-game read loses the real prices the
+         picks were made (and bet) at. One read + one write per run. */
+      try {
+        if (Object.keys(tlNight).length && fbReady()){
+          const cur = (await fbRead(FB_DKP, tdate)) || {}, games = Object.assign({}, cur.games || {});
+          for (const id in tlNight) games[id] = tlNight[id];
+          await fbWrite(FB_DKP, tdate, { date: tdate, games: games });
+        }
+      } catch (e){ clog('pre-game lines save skipped: ' + e.message); }
       /* A game that has started keeps the picks it was published with: DraftKings'
          number changes at puck drop, so re-working it later gave a different list
          than the one members saw (and may have bet). */

@@ -471,8 +471,6 @@ body{
   </button>
 
   <footer class="foot">
-    <h2>How the records work</h2>
-    <p>Every result is graded walk-forward against real box scores &mdash; each model only ever sees games that finished <em>before</em> the one it&rsquo;s grading. The percentage on each card is that model&rsquo;s single most accurate market, shown with its sample size, plus the overall record. Nothing here is cherry-picked.</p>
     <p class="invite">Access to each app is invite-only.</p>
     <p class="fine" id="fineprint"></p>
   <!-- gate + settings overlays are appended at the end of body -->
@@ -530,7 +528,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2027-01-02a';
+var BOARD_BUILD = '2027-01-02b';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -1644,7 +1642,7 @@ function gateSuperPill(){
   var ok = superLocksAllowed();
   vs.classList.toggle('locked', !ok);
   vs.innerHTML = ok
-    ? '<span class="sl-t">\u26a1 Super Locks</span><span class="sl-s">tap here to enter \u00b7 only the 80%+ bet types</span>'
+    ? '<span class="sl-t">\u26a1 Super Locks</span>'
     : '<span class="sl-t">\u26a1 Super Locks \ud83d\udd12</span><span class="sl-s">premium \u00b7 tap to unlock</span>';
   if (!ok){ // if access was just revoked while they were viewing it, drop them out
     var sl = document.getElementById('superlocks');
@@ -2068,7 +2066,7 @@ var PREM_KNOBS = [
 ];
 var FREE_KNOBS = [['hits','Batter hits'],['tb','Total bases'],['hr','Home runs'],['bb','Batter walks'],['bbat','Batter strikeouts'],['k','Pitcher strikeouts'],['pbb','Pitcher walks'],['hrLine','HR line'],['gnoHR','No-HR game'],['gmultiHR','Multi-HR game']];
 var NBA_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['dk','vs DK game lines (ML \u00b7 total \u00b7 spread) \u00b7 lock \u2265 % chance'],['dkprops','vs DK player props & team points O/U \u00b7 lock \u2265 % chance'],['lrnSafe','Player props \u00b7 most likely \u00b7 lock \u2265 % chance'],['lrnValue','Player props \u00b7 bigger payout \u00b7 lock \u2265 points above DK\u2019s price'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['stat','Model Lab only \u00b7 stat tolerance \u00b1'],['cnt','Model Lab only \u00b7 count tolerance \u00b1']];
-var ICE_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['props','Goal/point scorers \u00b7 lock \u2265 %'],['dk','vs DK lines (ML \u00b7 total \u00b7 puck line) \u00b7 lock \u2265 % chance'],['dkou','1st-period O/U vs DK \u00b7 lock \u2265 % chance'],['lrnSafe','Player props \u00b7 most likely \u00b7 lock \u2265 % chance'],['lrnValue','Player props \u00b7 bigger payout \u00b7 lock \u2265 points above DK\u2019s price'],['goals','Model Lab only \u00b7 total tolerance \u00b1'],['p1','Model Lab only \u00b7 1st-period tolerance \u00b1']];
+var ICE_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['props','Goal/point scorers \u00b7 lock \u2265 %'],['dk','vs DK lines (ML \u00b7 total \u00b7 puck line) \u00b7 lock \u2265 % chance'],['dkou','1st-period O/U vs DK \u00b7 lock \u2265 % chance'],['point2','2+ points \u00b7 lock \u2265 % chance'],['lrnSafe','Player props \u00b7 most likely \u00b7 lock \u2265 % chance'],['lrnValue','Player props \u00b7 bigger payout \u00b7 lock \u2265 points above DK\u2019s price'],['goals','Model Lab only \u00b7 total tolerance \u00b1'],['p1','Model Lab only \u00b7 1st-period tolerance \u00b1']];
 var NASCAR_KNOBS = [['winner','Race winner \u00b7 show \u2265 %'],['top5','Top 5 \u00b7 lock \u2265 %'],['top10','Top 10 \u00b7 lock \u2265 %'],['top15','Top 15 \u00b7 lock \u2265 %'],['h2h','Head-to-head \u00b7 lock \u2265 %']];
 var NFL_KNOBS = [['winner','Winner \u00b7 lock \u2265 %'],['anytimeTd','Anytime TD \u00b7 lock \u2265 %'],['firstTd','First TD \u00b7 lock \u2265 %'],['dk','vs DK lines (ATS \u00b7 receptions \u00b7 pass TDs) \u00b7 lock \u2265 % chance'],['dkou','Totals \u00b7 team points \u00b7 yards O/U vs DK \u00b7 lock \u2265 % chance'],['pts','Model Lab only \u00b7 points tolerance \u00b1'],['yds','Model Lab only \u00b7 yards tolerance \u00b1']];
 var PREVIEW_CACHE = {};
@@ -2195,8 +2193,8 @@ function nbaRates(units, th, tol){
 // stored as {data:<json>}). Mirrors hockey.html unitQualifies/unitHit exactly.
 /* Icing's bet types: winner, goal/point scorers (yes/no), and lines graded
    against DraftKings. Its old ±T total and 1st-period checks are not bets. */
-var ICE_TH_MAP = { winner:'winner', goal:'props', point:'props', dkML:'dk', dkTotal:'dk', dkPuck:'dk', dkP1:'dkou', lrnSafe:'lrnSafe', lrnValue:'lrnValue' };
-var ICE_LABELS = { winner: 'Winner', goal: 'Goal scorer', point: 'Point scorer', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkPuck: 'vs DK puck line', dkP1: 'vs DK 1st period', lrnSafe: 'Player props \u00b7 most likely', lrnValue: 'Player props \u00b7 bigger payout' };
+var ICE_TH_MAP = { winner:'winner', goal:'props', point:'props', dkML:'dk', dkTotal:'dk', dkPuck:'dk', dkP1:'dkou', lrnSafe:'lrnSafe', lrnValue:'lrnValue', point2:'point2' };
+var ICE_LABELS = { winner: 'Winner', goal: 'Goal scorer', point: 'Point scorer', dkML: 'vs DK ML', dkTotal: 'vs DK total', dkPuck: 'vs DK puck line', dkP1: 'vs DK 1st period', point2: '2+ points', lrnSafe: 'Player props \u00b7 most likely', lrnValue: 'Player props \u00b7 bigger payout' };
 function iceRates(units, th, tol){
   var TH = ICE_TH_MAP;
   var TOLK = {};
@@ -4495,14 +4493,15 @@ function slPropRec(lock, sum){
   // what this bet type's winning picks paid on average, when the app published it
   var sc = sum && sum.cats && sum.cats[lock.key];
   if (sc && sc.pxWin != null) lock.pxWin = sc.pxWin;
+  if (sc && sc.per100 != null) lock.per100 = sc.per100;
   if (!/^lrn/.test(lock.key)) return lock;
   lock.ptype = slPropType(lock.desc);
   // the type's record, summed over older per-line keys too
   var r = null;
   if (sum && sum.props && lock.ptype) for (var pk in sum.props){ var x = sum.props[pk]; if (!x || slPropType(pk) !== lock.ptype) continue; r = r || { hit: 0, n: 0 }; r.hit += x.hit || 0; r.n += x.n || 0; }
-  var pw = null;
-  if (sum && sum.props && lock.ptype) for (var pk2 in sum.props){ var x2 = sum.props[pk2]; if (x2 && x2.pxWin != null && slPropType(pk2) === lock.ptype){ pw = x2.pxWin; break; } }
-  lock.pxWin = pw;   // a prop type shows its own winners' price, never the whole category's
+  var pw = null, p100 = null;
+  if (sum && sum.props && lock.ptype) for (var pk2 in sum.props){ var x2 = sum.props[pk2]; if (x2 && slPropType(pk2) === lock.ptype){ if (x2.pxWin != null && pw == null) pw = x2.pxWin; if (x2.per100 != null && p100 == null) p100 = x2.per100; } }
+  lock.pxWin = pw; lock.per100 = p100;   // a prop type shows its own numbers, never the whole category's
   if (r && r.n){ lock.catPct = Math.round(100 * r.hit / r.n); lock.catN = r.n; lock.ownRec = true;
     if (r.n >= SL_MIN_N && lock.catPct < 80) return null; }   // a prop type with its own record must clear 80% on it
   return lock;
@@ -4657,7 +4656,7 @@ async function refreshSuperLocks(force){
       '<div style="font-size:13px;line-height:1.45;color:var(--dim2)">' + (past
         ? (graded ? '<b style="color:' + (hits * 2 >= graded ? '#7fd99a' : '#ff7a7a') + '">' + hits + '/' + graded + ' hit</b> · ' + Math.round(100 * hits / Math.max(1, graded)) + '% of that day’s super locks'
                   : 'Nothing graded on this date.')
-        : '<b style="color:var(--bone)">' + total + ' live</b> · every pick from bet types graded 80%+ all-time (min ' + SL_MIN_N + ')' +
+        : '<b style="color:var(--bone)">' + total + ' live</b>' +
           (live.length ? ' · ' + live.map(function(a){ return esc(a.name) + ' ' + a.locks.length; }).join(' · ') : '')) + '</div>' +
       '<div style="display:flex;gap:8px;margin-top:12px">' +
         '<button class="slnav" data-n="-1" style="' + navBtn + '">‹ prev day</button>' +
@@ -4676,7 +4675,7 @@ async function refreshSuperLocks(force){
     if (!all.length){
       html += '<div style="background:var(--panel);border:1px solid var(--hair2);border-radius:14px;padding:18px;text-align:center">' +
         '<div style="font-weight:700;font-size:15px;margin-bottom:4px">Nothing clears the bar ' + (past ? 'for this day' : 'right now') + '</div>' +
-        '<div style="font-size:13px;color:var(--dim2)">That\u2019s the system working \u2014 no filler.</div></div>';
+        '</div>';
     }
     /* Learned player props come as one category; split them by the prop
        itself ("Under 0.5 assists", "Anytime goal") so each reads as its own card. */
@@ -4689,7 +4688,7 @@ async function refreshSuperLocks(force){
       var pt = propType(x.l);
       var k = x.app.key + '|' + String(x.l.cat || 'other') + '|' + pt;
       if (!byCat[k]){
-        byCat[k] = { cat: pt ? 'Props \u00b7 ' + pt : String(x.l.cat || ''), prop: !!pt, app: x.app, pct: x.l.catPct, n: x.l.catN, pxWin: x.l.pxWin, rows: [] };
+        byCat[k] = { cat: pt ? 'Props \u00b7 ' + pt : String(x.l.cat || ''), prop: !!pt, app: x.app, pct: x.l.catPct, n: x.l.catN, pxWin: x.l.pxWin, per100: x.l.per100, rows: [] };
         cats.push(byCat[k]);
       }
       byCat[k].rows.push(x);
@@ -4730,7 +4729,8 @@ async function refreshSuperLocks(force){
         '<div style="font-size:11.5px;color:var(--dim2);margin:2px 0 6px">' +
           '<span style="display:inline-block;width:7px;height:7px;border-radius:999px;background:' + col + ';margin-right:5px"></span>' +
           esc(c.app.name) + ' \u00b7 <span style="color:#7fd99a">' + c.pct + '% all-time' + (c.n ? ' (' + c.n + ')' : '') + '</span>' +
-          (c.pxWin != null ? ' \u00b7 wins avg <b style="color:var(--tx)">' + slAm(c.pxWin) + '</b>' : '') + '</div>';
+          (c.pxWin != null ? ' \u00b7 wins avg <b style="color:var(--tx)">' + slAm(c.pxWin) + '</b>' : '') +
+          (c.per100 != null ? ' \u00b7 <b style="color:' + (c.per100 >= 0 ? '#7fd99a' : '#ff9a9a') + '">' + (c.per100 >= 0 ? '+' : '\u2212') + Math.abs(c.per100).toFixed(1) + '</b> per $100' : '') + '</div>';
       var SHOW = 5;
       c.rows.forEach(function(x, ri){
         if (ri === SHOW) html += '<details class="slmore"><summary style="list-style:none;cursor:pointer;padding:7px 0 3px;border-top:1px solid var(--hair2);font-size:12.5px;font-weight:700;color:' + col + '">+' + (c.rows.length - SHOW) + ' more \u25be</summary>';
@@ -4760,9 +4760,6 @@ async function refreshSuperLocks(force){
             '<span style="color:var(--dim2)">' + esc(a.note || 'Nothing today.') + '</span></div>';
         }).join('') + '</div>';
     }
-    html += '<div style="margin-top:12px;font-size:12.5px;line-height:1.65;color:var(--dim2)">' +
-      'One card per bet type, with every pick of that kind together and the game named on each row. The <b>score</b> on each row is that pick’s own confidence grade — the same number the app shows, not a hit probability. The green figure under it is that bet type’s all-time graded hit rate, which is why it earned a place here. ' +
-      (past ? 'Marks show how each one finished.' : 'Daily sports show today’s slate; NFL and NASCAR show the whole week.') + '</div>';
     SL_CACHE = html;
     if (!past) KV.set('sl_last', { date: dShown, html: html });
     el.innerHTML = html;
