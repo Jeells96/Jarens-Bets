@@ -62,7 +62,6 @@ table.grid td:first-child{text-align:left}
 <header>
   <img src="./logo-nascar.png" alt="Pete's Picks" style="height:42px;width:42px;border-radius:9px;object-fit:cover">
   <h1>Pete's Picks <span>NASCAR</span></h1>
-  <span class="pill" id="verBadge"></span>
 </header>
 <main>
   <section id="tab-race" class="hidden"></section>
@@ -1074,7 +1073,7 @@ function catFromRecords(){
 function renderSettings(){
   const el = $id('tab-settings');
   el.innerHTML = '<div class="card"><h2>About</h2>' +
-    '<div class="small">Pete\'s Picks — NASCAR Edition · v' + APP.version + '</div>' +
+    '<div class="small">Pete\'s Picks — NASCAR Edition</div>' +
     '<div class="small dim" style="margin-top:6px">Projection-only. Deterministic Poisson-binomial model over walk-forward driver strength (recency-weighted average finish, weighted toward this track type). Grades against the real finishing order. Lock thresholds are managed on the Board.</div></div>' +
     '<div class="card"><h2>Data</h2>' +
     '<div class="row"><button class="btn ghost" id="rebuild">↻ Rebuild &amp; regrade</button><span class="small dim grow" id="rebuildMsg"></span></div>' +
@@ -1370,7 +1369,6 @@ async function runLab(){
 
 /* ═══ SECTION: BOOT ═══ */
 (function boot(){
-  $id('verBadge').textContent = 'v' + APP.version + ' · walk-forward';
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.getAttribute('data-tab')));
   if (new URLSearchParams(location.search).get('cron') === '1'){ runCronGrade(); return; }
   if (new URLSearchParams(location.search).get('lab') === '1'){ runLab(); return; }
@@ -1383,7 +1381,7 @@ async function runLab(){
 })();
 </script>
 
-<script src="./learner.js?v=10"></script>
+<script src="./learner.js?v=12"></script>
 <script>window.__APPKEY='nascar';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════

@@ -530,7 +530,7 @@ body{
    copy of an app for days with no way out. Every URL that reaches the browser
    carries this, so bumping it on a deploy makes the next open fetch fresh.
    BUMP THIS whenever an app changes. */
-var BOARD_BUILD = '2026-12-31b';
+var BOARD_BUILD = '2027-01-02a';
 function bust(u){
   if (!u) return u;
   return u + (u.indexOf('?') < 0 ? '?' : '&') + 'b=' + encodeURIComponent(BOARD_BUILD);
@@ -4474,6 +4474,15 @@ function slPickKey(d){
 /* A learned prop shows its own prop type's record ("Under 0.5 points 81%")
    when the app's summary carries one; otherwise the whole props record. */
 /* side + stat, whatever the line ("Under assists"); same rule as learner.js */
+/* DraftKings' price for a lock: the published px, else the "(DK -750)" a
+   desc already carries, which then leaves the text so it shows once. */
+function slAm(v){ v = +v; return isFinite(v) && v ? (v > 0 ? '+' + Math.round(v) : '\u2212' + Math.round(-v)) : ''; }
+function slPxSplit(l){
+  var d = String((l && l.desc) || ''), px = l && l.px != null && isFinite(+l.px) ? +l.px : null;
+  var m = d.match(/\s*\((?:[^()]*?[\u00b7,]\s*)?DK\s*([+\-\u2212]?\d+)[^()]*\)/);
+  if (m){ if (px == null) px = +m[1].replace('\u2212', '-'); d = d.replace(m[0], ''); }
+  return { text: d, px: px };
+}
 function slPropType(desc){
   var d = String(desc || '').split('\u2192')[0].replace(/\([^)]*\)/g, ' ');
   var m = d.match(/\b(OVER|UNDER)\s+(?:[\d.]+\s+)?([A-Za-z]+(?:\s+(?:yds|yards|tds))?)\b/i);
@@ -4483,11 +4492,17 @@ function slPropType(desc){
   return /anytime goal/i.test(d) ? 'Anytime goal' : '';
 }
 function slPropRec(lock, sum){
+  // what this bet type's winning picks paid on average, when the app published it
+  var sc = sum && sum.cats && sum.cats[lock.key];
+  if (sc && sc.pxWin != null) lock.pxWin = sc.pxWin;
   if (!/^lrn/.test(lock.key)) return lock;
   lock.ptype = slPropType(lock.desc);
   // the type's record, summed over older per-line keys too
   var r = null;
   if (sum && sum.props && lock.ptype) for (var pk in sum.props){ var x = sum.props[pk]; if (!x || slPropType(pk) !== lock.ptype) continue; r = r || { hit: 0, n: 0 }; r.hit += x.hit || 0; r.n += x.n || 0; }
+  var pw = null;
+  if (sum && sum.props && lock.ptype) for (var pk2 in sum.props){ var x2 = sum.props[pk2]; if (x2 && x2.pxWin != null && slPropType(pk2) === lock.ptype){ pw = x2.pxWin; break; } }
+  lock.pxWin = pw;   // a prop type shows its own winners' price, never the whole category's
   if (r && r.n){ lock.catPct = Math.round(100 * r.hit / r.n); lock.catN = r.n; lock.ownRec = true;
     if (r.n >= SL_MIN_N && lock.catPct < 80) return null; }   // a prop type with its own record must clear 80% on it
   return lock;
@@ -4542,7 +4557,7 @@ async function slUnitsLane(cfgs, opts){
         if (pb != null ? !(u.metric >= pb) : !opts.qualifies(u)) return;
       }
       var plk = (slPropRec({ cat: (opts.labels[u.cat] || u.cat).toUpperCase(), key: u.cat, kind: slKind(u.cat), gm: u.gm || slGmFrom(u.desc), catPct: q.pct, catN: q.n,
-        desc: slDescNoGm(u.desc || ''), metric: u.metric != null ? u.metric : '', hit: opts.hitOf(u) }, sum)); if (plk) plocks.push(plk);
+        desc: slDescNoGm(u.desc || ''), metric: u.metric != null ? u.metric : '', hit: opts.hitOf(u), px: u.px != null ? u.px : null }, sum)); if (plk) plocks.push(plk);
     });
     return { name: opts.name, key: opts.key, locks: plocks,
       note: !punits.length ? 'No graded slate stored for this date.' : (!plocks.length ? 'No locks in an 80%+ category that day.' : '') };
@@ -4564,7 +4579,7 @@ async function slUnitsLane(cfgs, opts){
       var q = qual[l.cat];
       if (!q) return;
       var lk = (slPropRec({ cat: (opts.labels[l.cat] || l.cat).toUpperCase(), key: l.cat, kind: slKind(l.cat), gm: l.gm || slGmFrom(l.desc), catPct: q.pct, catN: q.n,
-        desc: slDescNoGm(l.desc || ''), metric: l.metric != null ? l.metric : '' }, sum)); if (lk) locks.push(lk);
+        desc: slDescNoGm(l.desc || ''), metric: l.metric != null ? l.metric : '', px: l.px != null ? l.px : null }, sum)); if (lk) locks.push(lk);
     });
   }
   var note = !data.units.length ? opts.name + '’s graded history isn’t published yet.'
@@ -4674,7 +4689,7 @@ async function refreshSuperLocks(force){
       var pt = propType(x.l);
       var k = x.app.key + '|' + String(x.l.cat || 'other') + '|' + pt;
       if (!byCat[k]){
-        byCat[k] = { cat: pt ? 'Props \u00b7 ' + pt : String(x.l.cat || ''), prop: !!pt, app: x.app, pct: x.l.catPct, n: x.l.catN, rows: [] };
+        byCat[k] = { cat: pt ? 'Props \u00b7 ' + pt : String(x.l.cat || ''), prop: !!pt, app: x.app, pct: x.l.catPct, n: x.l.catN, pxWin: x.l.pxWin, rows: [] };
         cats.push(byCat[k]);
       }
       byCat[k].rows.push(x);
@@ -4714,7 +4729,8 @@ async function refreshSuperLocks(force){
             : c.rows.length + ' pick' + (c.rows.length > 1 ? 's' : '')) + '</span></div>' +
         '<div style="font-size:11.5px;color:var(--dim2);margin:2px 0 6px">' +
           '<span style="display:inline-block;width:7px;height:7px;border-radius:999px;background:' + col + ';margin-right:5px"></span>' +
-          esc(c.app.name) + ' \u00b7 <span style="color:#7fd99a">' + c.pct + '% all-time' + (c.n ? ' (' + c.n + ')' : '') + '</span></div>';
+          esc(c.app.name) + ' \u00b7 <span style="color:#7fd99a">' + c.pct + '% all-time' + (c.n ? ' (' + c.n + ')' : '') + '</span>' +
+          (c.pxWin != null ? ' \u00b7 wins avg <b style="color:var(--tx)">' + slAm(c.pxWin) + '</b>' : '') + '</div>';
       var SHOW = 5;
       c.rows.forEach(function(x, ri){
         if (ri === SHOW) html += '<details class="slmore"><summary style="list-style:none;cursor:pointer;padding:7px 0 3px;border-top:1px solid var(--hair2);font-size:12.5px;font-weight:700;color:' + col + '">+' + (c.rows.length - SHOW) + ' more \u25be</summary>';
@@ -4724,10 +4740,11 @@ async function refreshSuperLocks(force){
                  : '<span style="color:var(--dim2);flex:0 0 14px;text-align:center">' + (past ? '\u2014' : '\u00b7') + '</span>';
         html += '<div style="display:flex;gap:9px;align-items:baseline;padding:6px 0;border-top:1px solid var(--hair2)">' + mark +
           '<span style="flex:1;min-width:0">' +
-            '<span style="font-size:14px;line-height:1.3">' + esc(l.desc) + '</span>' +
+            '<span style="font-size:14px;line-height:1.3">' + esc(slPxSplit(l).text) + '</span>' +
             (l.unconf ? '<span style="color:#ffb454;font-size:11px;font-weight:700"> \u25cb lineup not confirmed</span>' : '') +
             (l.gm ? '<div style="margin-top:2px;font-size:11px;color:var(--dim2);line-height:1.3">' + esc(l.gm) + '</div>' : '') +
           '</span>' +
+          (slPxSplit(l).px != null ? '<span style="flex:0 0 auto;font:700 13px/1 ui-monospace,Menlo,monospace;color:var(--dim2)">' + slAm(slPxSplit(l).px) + '</span>' : '') +
           '<span style="flex:0 0 auto;font:800 15px/1 ui-monospace,Menlo,monospace;color:' + col + '">' + esc(String(l.metric || '')) + '</span>' +
         '</div>';
       });

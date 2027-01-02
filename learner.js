@@ -202,6 +202,19 @@ ENG.isOwner = function(){
    that has started shows the picks it was published with, in the app and in
    Super Locks alike. Reads both apps' desc formats:
    "Name — UNDER 0.5 assists (DK -750)" and "Name OVER 1.5 steals (learned 88% · DK -200)". */
+/* DraftKings' price for a side, from the stored price set of one stat
+   ({line, o, u, ms[]}): the exact line's over/under price, or an over-only
+   milestone at that line. null when DraftKings posted no price there. */
+ENG.pxFor = function(S, line, over){
+  if (!S || line == null) return null;
+  const x = ENG.lineSet(S)[line];
+  if (!x) return null;
+  const v = over ? x.oP : x.uP;
+  return v != null && isFinite(+v) ? +v : null;
+};
+/* An American price as shown everywhere: −165 / +200. */
+ENG.am = function(v){ v = +v; return isFinite(v) && v !== 0 ? (v > 0 ? '+' + Math.round(v) : '\u2212' + Math.round(-v)) : ''; };
+ENG.pxTag = function(v){ const t = ENG.am(v); return t ? '<span class="pxt" style="font-variant-numeric:tabular-nums;font-weight:700;color:rgba(255,255,255,.62);margin-right:9px;white-space:nowrap">' + t + '</span>' : ''; };
 ENG.pubPick = function(l){
   const d = String((l && l.desc) || '');
   const m = d.match(/^(.*?)(?:\s+\u2014\s+|\s+)((?:OVER|UNDER)\s+[\d.]+\s+[A-Za-z]+(?:\s+(?:yds|yards|tds))?|1\+\s*[A-Za-z]+|anytime goal)/i);
@@ -348,6 +361,9 @@ ENG.orderGroups = function(groups, score){
 ENG.propRecord = function(units, th){
   const out = {};
   for (const u of units){ if (u.cat !== 'lrnSafe' || u.hit == null || !(u.metric >= th)) continue;
-    const k = ENG.propType(u.desc); if (!k) continue; const a = out[k] = out[k] || { hit: 0, n: 0 }; a.n++; if (u.hit) a.hit++; }
+    const k = ENG.propType(u.desc); if (!k) continue; const a = out[k] = out[k] || { hit: 0, n: 0 }; a.n++;
+    if (u.hit){ a.hit++; if (u.px != null && isFinite(+u.px)){ a.pwn = (a.pwn || 0) + 1; a.dw = (a.dw || 0) + 1 + ENG.pay(+u.px); } } }
+  // what the winning picks of each type paid on average (20+ priced winners)
+  for (const k in out){ const a = out[k]; if (a.pwn >= 20) a.pxWin = ENG.avgLine(a.dw, a.pwn); else delete a.pwn; delete a.dw; }
   return out;
 };

@@ -1086,7 +1086,7 @@ body{font-size:16px}
 <div class="paywall" id="paywall">
   <div class="paywall-inner">
     <div class="paywall-logo">Gridline</div>
-    <div class="paywall-tag">Members Only · Fable Engine V5</div>
+    <div class="paywall-tag">Members Only</div>
     <input type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="4" id="member-pin-input" class="pin-input" autocomplete="off" placeholder="••••" />
     <button class="pin-submit-btn" id="member-pin-submit">Enter</button>
     <div class="paywall-error" id="member-pin-error"></div>
@@ -1101,8 +1101,7 @@ body{font-size:16px}
        the arrows on it cover normal week-to-week browsing. -->
   <div class="brand">
     <div class="logo">Grid<span>line</span></div>
-    <span class="ver-badge" id="ver-badge">V6.0</span>
-    <div class="tag">NFL · Fable Engine</div>
+    <div class="tag">NFL</div>
   </div>
 </header>
 
@@ -1264,7 +1263,6 @@ body{font-size:16px}
         <div id="event-log" class="event-log"></div>
       </div>
 
-      <div class="ver-line">Build <b id="ver-line-num">V6.0</b> · Gridline projection engine</div>
     </div>
   </div>
 </div>
@@ -1615,17 +1613,18 @@ function daysToKick(g){
   return isFinite(ms) ? ms / 86400000 : null;
 }
 function gbEarly(g){
+  // a game that is under way or over is never an early look (ESPN drops the
+  // forecast from finished games, which used to flag them all week)
+  if (!g || g.completed || (g.date && Date.parse(g.date) <= Date.now())) return null;
   const d = daysToKick(g);
   if (d != null && d > EARLY_LOOK_DAYS){
     const n = Math.round(d);
     return 'kickoff is ' + n + ' day' + (n === 1 ? '' : 's') + ' away — injury reports and weather forecasts aren’t posted yet';
   }
-  const noInj = !g || !g.injuries || !Object.keys(g.injuries).length;
-  const w = g && g.weather;
-  const noWx = !!state.settings.weatherEnabled && !(w && (w.dome || w.available));
-  if (noInj && noWx) return 'the injury report and weather forecast for this game aren’t posted yet';
+  // the injury report is what moves a projection; a forecast is used once it's
+  // posted but its absence alone no longer holds a pick back
+  const noInj = !g.injuries || !Object.keys(g.injuries).length;
   if (noInj) return 'the injury report for this game isn’t posted yet';
-  if (noWx) return 'the weather forecast for this game isn’t posted yet';
   return null;
 }
 
@@ -5662,7 +5661,17 @@ async function fetchNflLines(eid) {
       const t = it.type && it.type.name;
       const pg = dkPreGame(it, tip), v = pg ? pg.line : NaN;
       if (!isFinite(v)) continue;
-      if (NFL_PROP_TYPES[t] && it.athlete) { const id = idOf(it.athlete); if (id) (out.players[id] = out.players[id] || {})[NFL_PROP_TYPES[t]] = v; }
+      if (NFL_PROP_TYPES[t] && it.athlete) {
+        const id = idOf(it.athlete); if (!id) continue;
+        const st = NFL_PROP_TYPES[t];
+        (out.players[id] = out.players[id] || {})[st] = v;
+        // DraftKings' price: each line comes as two entries, over then under
+        const P = ((out.px = out.px || {})[id] = out.px[id] || {}), S = P[st] = P[st] && P[st].line === v ? P[st] : { line: v, o: null, u: null };
+        if (S.o == null && !S._o) { S.o = pg.am; S._o = 1; } else S.u = pg.am;
+      }
+      else if ((t === 'Anytime Touchdown Scorer' || t === 'First Touchdown Scorer') && it.athlete) {
+        const id = idOf(it.athlete); if (id && pg.am != null) ((out.td = out.td || {})[id] = out.td[id] || {})[t === 'First Touchdown Scorer' ? 'f' : 'a'] = pg.am;
+      }
       else if (t === 'Team Total Points' && it.team) {
         /* DraftKings lists ~40 alternate team totals per team (8.5 ... 30.5) with
            no prices; keeping the last one graded bets against a random line.
@@ -5670,9 +5679,9 @@ async function fetchNflLines(eid) {
            kick-off the main line is the one nearest the game's own total and
            spread (worked out below). */
         const id = idOf(it.team); if (!id) continue;
-        const e = tt[id] = tt[id] || { open: null, cur: [], late: false };
+        const e = tt[id] = tt[id] || { open: null, cur: [], late: false, px: {} };
         const o = it.open && it.open.target ? +it.open.target.value : NaN; if (isFinite(o)) e.open = o;
-        const c = it.current && it.current.target ? +it.current.target.value : NaN; if (isFinite(c)) e.cur.push(c);
+        const c = it.current && it.current.target ? +it.current.target.value : NaN; if (isFinite(c)) { e.cur.push(c); if (pg && pg.am != null) (e.px[c] = e.px[c] || []).push(pg.am); }
         if (pg && pg.after) e.late = true;
       }
     }
@@ -5686,6 +5695,10 @@ async function fetchNflLines(eid) {
         if (it.overUnder != null && isFinite(+it.overUnder)) out.total = +it.overUnder;
         if (it.spread != null && isFinite(+it.spread)) out.spreadHome = +it.spread;   // home team's number
         homeId = idOf(it.homeTeamOdds && it.homeTeamOdds.team) || null;
+        const n = x => x != null && isFinite(+x) ? +x : null;
+        out.mlHome = n(it.homeTeamOdds && it.homeTeamOdds.moneyLine); out.mlAway = n(it.awayTeamOdds && it.awayTeamOdds.moneyLine);
+        out.totO = n(it.overOdds); out.totU = n(it.underOdds);
+        out.spH = n(it.homeTeamOdds && it.homeTeamOdds.spreadOdds); out.spA = n(it.awayTeamOdds && it.awayTeamOdds.spreadOdds);
       }
     }
   } catch (e) {}
@@ -5696,8 +5709,9 @@ async function fetchNflLines(eid) {
       const d = x => Math.abs(x - want) + (e.open != null ? Math.abs(x - e.open) * 1e-3 : 0);   // ties go to the line nearest DK's opening main line
       v = e.cur.reduce((b, x) => d(x) < d(b) ? x : b, e.cur[0]);
     }
-    if (v != null && isFinite(v)) out.team[id] = v;
+    if (v != null && isFinite(v)) { out.team[id] = v; const tp = e.px[v]; if (tp && tp.length) (out.teamPx = out.teamPx || {})[id] = { o: tp[0], u: tp[1] != null ? tp[1] : null }; }
   }
+  for (const id in out.px || {}) for (const st in out.px[id]) delete out.px[id][st]._o;
   return out;
 }
 /* Lines for a set of games: a finished week's are stored once in Firebase and
@@ -5746,6 +5760,15 @@ function ouResult(lean, actual, line) {
   return lean === 'OVER' ? actual > line : actual < line;
 }
 const DK_YDS_CAT = { pass: 'dkPassYds', rush: 'dkRushYds', rec: 'dkRecYds' };
+const YDS_MARKET = { pass: 'player_pass_yds', rush: 'player_rush_yds', rec: 'player_reception_yds' };
+/* Anytime-TD price from the scheduled DraftKings pull (ESPN posts none). */
+function dkTdPx(g, name) {
+  const ev = findDKEventForGame(g), outs = ev && ev.markets && ev.markets.player_anytime_td;
+  if (!outs) return null;
+  const norm = s2 => String(s2 || '').toLowerCase().replace(/[^a-z]/g, ''), want = norm(name);
+  const o = outs.find(x => norm(x.description || x.name) === want && !/^no$/i.test(x.name || ''));
+  return o && o.price != null ? +o.price : null;
+}
 /* Every points/yards bet this week: our side of DraftKings' real line. */
 function gatherLineBets() {
   const out = [];
@@ -5761,6 +5784,7 @@ function gatherLineBets() {
     if (lines.total != null) {
       const c = ouCall(proj.total, lines.total, TOTAL_SIGMA);
       const actual = fin ? g.away.score + g.home.score : null;
+      c.px = c.lean === 'OVER' ? lines.totO : lines.totU;
       out.push(Object.assign({ cat: 'dkOuTotal', name: gm, abbr: '', oppAbbr: '', what: 'total points', line: lines.total, projV: proj.total, actual, hit: ouResult(c.lean, actual, lines.total) }, base, c));
     }
     for (const side of ['away', 'home']) {
@@ -5768,6 +5792,7 @@ function gatherLineBets() {
       if (line == null) continue;
       const pv = side === 'away' ? proj.awayPts : proj.homePts;
       const c = ouCall(pv, line, TEAM_PTS_SIGMA);
+      const tpx = lines.teamPx && lines.teamPx[String(t.id)]; c.px = tpx ? (c.lean === 'OVER' ? tpx.o : tpx.u) : null;
       const actual = fin ? t.score : null;
       out.push(Object.assign({ cat: 'dkTeamPts', name: t.abbr, abbr: t.abbr, oppAbbr: side === 'away' ? g.home.abbr : g.away.abbr, what: 'team points', line, projV: pv, actual, hit: ouResult(c.lean, actual, line) }, base, c));
     }
@@ -5788,6 +5813,11 @@ function gatherLineBets() {
           if (!(got.yds > 0)) continue;                         // no projection → no bet
           const sg = playerStatSigma(p, stat, p.position);
           const c = ouCall(got.yds, line, sg.sigma, inj);
+          // price: ESPN posts none for NFL player props, so it comes from the scheduled
+          // DraftKings pull (already stored near kickoff), at this same line only
+          const spx = lines.px && lines.px[String(p.id)] && lines.px[String(p.id)][stat];
+          c.px = spx && spx.line === line ? (c.lean === 'OVER' ? spx.o : spx.u) : null;
+          if (c.px == null) { const dp = dkPropLine(g, p.name, YDS_MARKET[stat]); if (dp && dp.line === line) c.px = c.lean === 'OVER' ? dp.over : dp.under; }
           const actual = g.completed ? getPlayerStatActual(p, stat) : null;
           out.push(Object.assign({ cat: DK_YDS_CAT[stat], name: p.name, abbr: p.abbr, oppAbbr: side === 'away' ? g.home.abbr : g.away.abbr, position: p.position, inj,
             what: STAT_LABEL[stat].toLowerCase(), line, projV: Math.round(got.yds), actual, hit: ouResult(c.lean, actual, line) }, base, c));
@@ -5961,16 +5991,23 @@ function gbRate(keys) {
 }
 function gbMark(ok) { return ok == null ? '' : (ok ? ' <span style="color:var(--green,#3ddc84);font-weight:800">✓</span>' : ' <span style="color:#ff5d73;font-weight:800">✗</span>'); }
 function gbName(name, tok) { return '<b class="gbname" data-tok="' + tok + '" style="cursor:pointer;border-bottom:1px dotted rgba(255,255,255,.35)">' + escapeHtml(name) + '</b>'; }
+function glMlPx(g, home) {
+  const l = (state.nflLines || {})[String(g.id)];
+  return l ? (home ? l.mlHome : l.mlAway) : null;
+}
 function gbRows(key) {
   const rows = [];
   let _early = null;
-  const push = (tok, html, sub, grade, mark, why) => rows.push({ tok, html, sub, grade, mark, why, early: _early });
+  let _px = null;   // DraftKings' price for the row being pushed (ESPN's free feed)
+  const push = (tok, html, sub, grade, mark, why) => { rows.push({ tok, html, sub, grade, mark, why, early: _early, px: _px }); _px = null; };
+  const glLn = g => (state.nflLines || {})[String(g.id)] || null;
   if (key === 'dkOuTotal' || key === 'dkTeamPts' || key === 'dkYds') {
     for (const r of gatherLineBets()) {
       if (key === 'dkYds' ? !/^dk(Pass|Rush|Rec)Yds$/.test(r.cat) : r.cat !== key) continue;
       _early = gbEarly(state.games.find(x => String(x.id) === String(r.gameId)));
       const tok = r.cat + '|' + r.name + '|' + r.gameId;
       const pv = typeof r.projV === 'number' ? (Math.round(r.projV * 10) / 10) : r.projV;
+      _px = r.px;
       push(tok, gbName(r.name, tok) + ' — <b>' + r.lean + ' ' + r.line + '</b> ' + escapeHtml(r.what),
         (r.cat === 'dkOuTotal' ? '' : r.abbr + ' vs ' + r.oppAbbr + ' · ') + 'DK line' + (r.inj === 'questionable' ? ' · Q' : ''), calGrade(r.cat, r.conf),
         r.completed ? r.hit : null,
@@ -5991,6 +6028,7 @@ function gbRows(key) {
       _early = gbEarly(state.games.find(x => String(x.id) === String(r.gameId)));
       const lbl = key === 'playerRecCnt' ? 'receptions' : 'pass TDs';
       const tok = key + '|' + r.name + '|' + r.gameId;
+      _px = r.price;
       push(tok, gbName(r.name, tok) + ' — <b>' + r.lean + ' ' + r.line + '</b> ' + lbl,
         r.abbr + ' vs ' + r.oppAbbr + ' · DK line' + (r.inj === 'questionable' ? ' · Q' : ''), calGrade(key, r.conf),
         r.completed ? r.hit : null,
@@ -6011,6 +6049,7 @@ function gbRows(key) {
           if (aw !== 'tie') mark = proj.projWinner === aw;
         }
         const tok = 'winner|' + g.id;
+        _px = glMlPx(g, proj.projWinner === 'home');
         push(tok, gbName(gm, tok) + ' — winner <b>' + pickAb + '</b>', '', pickProb, mark,
           'Model win probability for <b>' + pickAb + '</b>: ' + pickProb + '. Built from team offense/defense ratings, home-field and rest — open the game on the Today tab for the full breakdown.');
       } else if (key === 'dkSpread') {
@@ -6026,6 +6065,7 @@ function gbRows(key) {
             const m2 = g.home.score - g.away.score;
             if (m2 !== -dkHomeSpread) mark = pickHome === (m2 > -dkHomeSpread);
           }
+          { const l = glLn(g); _px = l && l.spreadHome === dkHomeSpread ? (pickHome ? l.spH : l.spA) : null; }
           push(tok, gbName(gm, tok) + ' — <b>' + pickAb + ' ' + lineTxt + '</b> covers', 'DK spread', Math.round(calGrade('dkSpread', Math.max(pHome, 1 - pHome) * 100)), mark,
             'Model home margin ' + fmtSigned(proj.homePts - proj.awayPts, 1) + ' vs the real DraftKings spread ' + fmtSigned(dkHomeSpread, 1) + ' — cover probability ' + Math.round(Math.max(pHome, 1 - pHome) * 100) + '%. Line from the stored DK pull, never invented.');
         }
@@ -6055,6 +6095,7 @@ function gbRows(key) {
         const cands = buildTDCandidates(g, proj).slice(0, 6);
         for (const c of cands) {
           const tok = 'anytimeTd|' + g.id + '|' + c.name;
+          { const l = glLn(g); _px = l && l.td && l.td[String(c.id)] ? l.td[String(c.id)].a : dkTdPx(g, c.name); }
           push(tok, gbName(c.name, tok) + ' — anytime TD', c.abbr + ' · ' + gm + (c._inj === 'questionable' ? ' · Q' : ''), calGrade('anytimeTd', c._td.prob),
             g.completed ? !!c._scored : null,
             'TD odds from expected usage near the goal line (λ ' + ((c._td.lambda || 0)).toFixed(2) + ') vs this defense' + (c._td.injNote ? ' · ' + c._td.injNote : '') + '.');
@@ -6066,6 +6107,7 @@ function gbRows(key) {
           const totalLambda = cands.reduce((s2, c) => s2 + (c._td.lambda || 0), 0);
           const pFirst = totalLambda > 0 ? Math.round(((first._td.lambda || 0) / totalLambda) * (1 - Math.exp(-totalLambda)) * 100) : 0;
           const tok = 'firstTd|' + g.id;
+          { const l = glLn(g); _px = l && l.td && l.td[String(first.id)] ? l.td[String(first.id)].f : null; }
           let mark = null;
           if (g.completed) { const isF = isActualFirstTdScorer(first, g); if (isF !== null) mark = isF; }
           push(tok, gbName(first.name, tok) + ' — first TD of the game', first.abbr + ' · ' + gm, calGrade('firstTd', pFirst), mark,
@@ -6083,7 +6125,7 @@ function gbRowHtml(row, grey) {
   return '<div style="display:flex;align-items:center;gap:8px;padding:6px 2px;border-top:1px solid rgba(255,255,255,.07);font-size:.74rem">' +
     mybBtn(mkey, String(row.html).replace(/<[^>]*>/g, '') + (row.sub ? ' (' + row.sub + ')' : ''), state.season + ' W' + state.week) +
     '<span style="flex:1;min-width:0;' + (grey ? 'color:rgba(255,255,255,.35)' : '') + '">' + row.html + (row.sub ? ' <span style="color:rgba(255,255,255,.35);font-size:.62rem">' + escapeHtml(row.sub) + '</span>' : '') + gbMark(row.mark) + (row.early ? ' <span style="color:#ffb454;font-size:.6rem;font-weight:700;white-space:nowrap">○ early look</span>' : '') + '</span>' +
-    '<span style="font-variant-numeric:tabular-nums;font-weight:800;font-size:.74rem;color:' + (grey ? 'rgba(255,255,255,.35)' : '#ff5d5d') + '">' + Math.round(row.grade) + '</span></div>' +
+    ENG.pxTag(row.px) + '<span style="font-variant-numeric:tabular-nums;font-weight:800;font-size:.74rem;color:' + (grey ? 'rgba(255,255,255,.35)' : '#ff5d5d') + '">' + Math.round(row.grade) + '</span></div>' +
     (GB.why === row.tok ? '<div style="padding:8px 10px;background:rgba(255,255,255,.05);border-radius:9px;margin:3px 0 7px;font-size:.68rem;color:rgba(255,255,255,.65);line-height:1.5">' + row.why +
       '<div style="margin-top:4px">Grade = the model’s confidence (' + Math.round(row.grade) + '). The bet line is the threshold set on the Board.</div></div>' : '');
 }
@@ -6233,14 +6275,11 @@ function renderGameBets(main) {
     return note(card('Working out the current week…', 'gb-prog'));
   }
   if (!state.games.length) return note(card('No games scheduled for Week ' + state.week + '.'));
-  const earlyNote = (function(){
-    for (const g of state.games){ const e = gbEarly(g); if (e) return e; }
-    return null;
-  })();
-  if (earlyNote){
-    html += '<div style="margin:0 12px 11px;padding:10px 12px;border:1px solid rgba(255,180,84,.5);border-radius:11px;background:rgba(255,180,84,.08);color:#ffb454;font-size:.68rem;line-height:1.55">' +
-      '<b>⚠ Early look — not final.</b> ' + escapeHtml(earlyNote.charAt(0).toUpperCase() + earlyNote.slice(1)) + '. Gridline factors <b>injuries and weather</b> into every projection, so these numbers will move once that information lands. ' +
-      '<b>Recommended to wait until game week — ideally the day of — before placing NFL bets.</b> Picks marked “○ early look” are kept out of ⚡ Super Locks until their data is in.</div>';
+  // one short line, and only when every game still to come is an early look
+  const upcoming = state.games.filter(g => !g.completed && !(g.date && Date.parse(g.date) <= Date.now()));
+  if (upcoming.length && upcoming.every(g => gbEarly(g))){
+    html += '<div style="margin:0 12px 11px;padding:8px 12px;border:1px solid rgba(255,180,84,.5);border-radius:11px;background:rgba(255,180,84,.08);color:#ffb454;font-size:.68rem">' +
+      '<b>Early look</b> · injury reports aren’t out yet</div>';
   }
   const order = Object.keys(GB_META).map(k => ({ k, pct: (gbRate(GB_META[k].rateKeys) || {}).pct ?? -1 })).sort((a, b) => b.pct - a.pct);
   /* A bet type with nothing to show used to be dropped without a word, so
@@ -6912,12 +6951,12 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
             const pickProb = Math.round(calGrade('winner', Math.max(proj.winProbHome, 1 - proj.winProbHome) * 100));
             const pickAb = proj.projWinner === 'home' ? g.home.abbr : g.away.abbr;
             const gmTag = gm + dayTag;
-            if (pickProb >= catTh('winner')) tlocks.push({ cat: 'winner', gm: gmTag, desc: 'winner ' + pickAb, metric: pickProb });
+            if (pickProb >= catTh('winner')) tlocks.push({ cat: 'winner', gm: gmTag, desc: 'winner ' + pickAb, metric: pickProb, px: glMlPx(g, proj.projWinner === 'home') });
             // Points/yards — only as OVER/UNDER of DraftKings' real line
             for (const r of lineBetsNow) {
               if (String(r.gameId) !== String(g.id)) continue;
               const gr = Math.round(calGrade(r.cat, r.conf));
-              if (gr >= catTh(r.cat)) tlocks.push({ cat: r.cat, gm: gmTag, desc: lineBetDesc(r), metric: gr });
+              if (gr >= catTh(r.cat)) tlocks.push({ cat: r.cat, gm: gmTag, desc: lineBetDesc(r), metric: gr, px: r.px != null ? r.px : null });
             }
             // ATS — only when a REAL DraftKings spread is stored for this game
             const dkHS = dkHomeSpreadFor(g);
@@ -6925,7 +6964,8 @@ if (new URLSearchParams(location.search).get('lab') === '1') {
               const pHomeSL = normCdf(((proj.homePts - proj.awayPts) + dkHS) / MARGIN_SIGMA);
               const pickHomeSL = pHomeSL >= 0.5;
               const atsProb = Math.round(calGrade('dkSpread', Math.max(pHomeSL, 1 - pHomeSL) * 100));
-              if (atsProb >= catTh('dkSpread')) tlocks.push({ cat: 'dkSpread', gm: gmTag, desc: (pickHomeSL ? g.home.abbr : g.away.abbr) + ' ' + fmtSigned(pickHomeSL ? dkHS : -dkHS, 1) + ' covers (DK spread)', metric: atsProb });
+              const lsl = (state.nflLines || {})[String(g.id)];
+              if (atsProb >= catTh('dkSpread')) tlocks.push({ cat: 'dkSpread', gm: gmTag, desc: (pickHomeSL ? g.home.abbr : g.away.abbr) + ' ' + fmtSigned(pickHomeSL ? dkHS : -dkHS, 1) + ' covers (DK spread)', metric: atsProb, px: lsl && lsl.spreadHome === dkHS ? (pickHomeSL ? lsl.spH : lsl.spA) : null });
             }
           }
         }
@@ -7026,7 +7066,7 @@ if (new URLSearchParams(location.search).get('cron') === 'dk') {
 setTimeout(() => { loadRemoteDKOdds(); loadRemoteDKStatus(); pullSharedLockCfg().then(ok => { if (ok && state.activeTab === 'facts') render(); }); pullLabCfg().then(ok => { if (ok) render(); }); if (!new URLSearchParams(location.search).get('cron')) loadFirebaseAccuracy(); }, 600);
 </script>
 
-<script src="./learner.js?v=10"></script>
+<script src="./learner.js?v=12"></script>
 <script>window.__APPKEY='nfl';</script>
 <script>
 /* ═══ UNIFIED BOARD GATE ═══════════════════════════════════════════════════
